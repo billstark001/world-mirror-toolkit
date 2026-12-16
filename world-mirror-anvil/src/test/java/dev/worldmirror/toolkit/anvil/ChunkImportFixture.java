@@ -12,11 +12,13 @@ import java.sql.SQLException;
 import java.util.List;
 import java.util.HashMap;
 import java.util.Map;
+import java.util.UUID;
 import org.junit.jupiter.api.io.TempDir;
 
 abstract class ChunkImportFixture {
     @TempDir Path temporary;
     static final String SOURCE = "server:example.test";
+    static final String ORIGIN = "remote:logical-source";
     static final long CAPTURE = 2_000_000L;
     static final String EPOCH = "16ce57f5-32df-4590-8d9b-1f05e079f044";
 
@@ -27,6 +29,17 @@ abstract class ChunkImportFixture {
 
     static void writeMirrorMetadata(Path destination) throws IOException {
         writeGraphMetadata(destination, "mirror:test", SOURCE);
+        Path graph = destination.getParent().getParent().resolve("config/worldmirror/world-graph.json");
+        Files.createDirectories(graph.getParent());
+        Files.writeString(graph, """
+                {"schema":2,"nodes":{
+                  "mirror:test":{"id":"mirror:test","kind":"MIRROR","parentId":"remote:logical-source",
+                    "location":{"root":"SAVES","folder":"destination"}},
+                  "remote:logical-source":{"id":"remote:logical-source","kind":"REMOTE"}},
+                 "endpointRules":{"example.test:25565":{"addressGroupId":"endpoint:test",
+                   "idPolicy":"PREFER_BOUND_ID","sourceIds":["remote:logical-source"],
+                   "defaultSourceId":"remote:logical-source"}},"stableBindings":[]}
+                """);
     }
 
     static void writeGraphMetadata(Path destination, String nodeId, String indexSource) throws IOException {
@@ -37,7 +50,7 @@ abstract class ChunkImportFixture {
             throws IOException {
         Files.writeString(
                 destination.resolve("worldmirror_meta.json"), """
-                {"format":"worldmirror","metadataSchema":2,"nodeId":"%s","parentNodeId":"%s",
+                {"format":"worldmirror","metadataSchema":3,"nodeId":"%s","parentNodeId":"%s",
                  "kind":"MIRROR","role":"SYNC","sourceId":"%s","lastSyncTime":0,
                  "generation":{"mode":"VOID","revision":1,"assetRevision":3,"dataVersion":4903,"cleanupRevision":1}}
                 """.formatted(nodeId, parentId, indexSource));
@@ -65,10 +78,45 @@ abstract class ChunkImportFixture {
     }
 
     Path destination() throws IOException {
-        Path destination = temporary.resolve("destination");
+        Path destination = temporary.resolve("game/saves/destination");
         Files.createDirectories(destination);
         Files.copy(temporary.resolve("source/level.dat"), destination.resolve("level.dat"));
         return destination;
+    }
+
+    void recordClaims(ChunkIndexStore index, String dimension,
+            Map<ChunkIndexStore.ChunkCoordinate, Long> timestamps, String source) throws SQLException {
+        Map<ChunkIndexStore.ChunkCoordinate, ChunkIndexStore.ChunkRecord> before = new HashMap<>();
+        Map<ChunkIndexStore.ChunkCoordinate, ChunkIndexStore.ChunkRecord> after = new HashMap<>();
+        for (var entry : timestamps.entrySet()) {
+            var coordinate = entry.getKey();
+            var previous = index.queryChunk(dimension, coordinate.x(), coordinate.z());
+            if (previous != null)
+                before.put(coordinate, previous);
+            String baseline = ChunkCaptureEvidence.inputDigest(
+                    chunk(coordinate.x(), "minecraft:dirt", entry.getValue()));
+            after.put(coordinate,
+                    new ChunkIndexStore.ChunkRecord(coordinate.x(), coordinate.z(), entry.getValue(), source,
+                            null, null, null, ORIGIN, source, entry.getValue(), baseline));
+        }
+        org.junit.jupiter.api.Assertions.assertTrue(
+                index.publishVerified(dimension, before, after).isEmpty());
+    }
+
+    void recordPlayerClaim(ChunkIndexStore index, String dimension,
+            ChunkIndexStore.ChunkCoordinate coordinate, long time, Path destination)
+            throws IOException, SQLException {
+        var regions = new RegionFileStore();
+        int slot = (coordinate.x() & 31) + (coordinate.z() & 31) * 32;
+        var terrain = regions.chunk(regions.read(region(destination)).get(slot));
+        var previous = index.queryChunk(dimension, coordinate.x(), coordinate.z());
+        Map<ChunkIndexStore.ChunkCoordinate, ChunkIndexStore.ChunkRecord> expected =
+                previous == null ? Map.of() : Map.of(coordinate, previous);
+        var player = new ChunkIndexStore.ChunkRecord(coordinate.x(), coordinate.z(), time, "player",
+                UUID.randomUUID().toString(), ChunkCaptureEvidence.payloadDigest(terrain), null, null, null,
+                null, null);
+        org.junit.jupiter.api.Assertions.assertTrue(
+                index.publishVerified(dimension, expected, Map.of(coordinate, player)).isEmpty());
     }
 
     Path region(Path world) {

@@ -1,5 +1,6 @@
 package dev.worldmirror.toolkit.anvil;
 
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
@@ -9,6 +10,53 @@ public sealed interface NbtValue permits NbtValue.ByteValue, NbtValue.ShortValue
         NbtValue.ByteArrayValue, NbtValue.IntArrayValue, NbtValue.LongArrayValue, NbtValue.ListValue,
         NbtValue.CompoundValue {
     NbtTagId tagId();
+
+    /** Retains numeric and array tag types for the shared Format codecs and digests. */
+    default Object portable() {
+        return switch (this) {
+            case ByteValue tag -> tag.value();
+            case ShortValue tag -> tag.value();
+            case IntValue tag -> tag.value();
+            case LongValue tag -> tag.value();
+            case FloatValue tag -> tag.value();
+            case DoubleValue tag -> tag.value();
+            case StringValue tag -> tag.value();
+            case ByteArrayValue tag -> tag.value();
+            case IntArrayValue tag -> tag.value();
+            case LongArrayValue tag -> tag.value();
+            case ListValue tag -> tag.values().stream().map(NbtValue::portable).toList();
+            case CompoundValue tag -> tag.portableFields();
+        };
+    }
+
+    /** Converts a shared codec's receipt fields, without rebuilding the surrounding native chunk. */
+    static NbtValue fromPortable(Object value) {
+        return switch (value) {
+            case Byte number -> new ByteValue(number);
+            case Short number -> new ShortValue(number);
+            case Integer number -> new IntValue(number);
+            case Long number -> new LongValue(number);
+            case Float number -> new FloatValue(number);
+            case Double number -> new DoubleValue(number);
+            case String text -> new StringValue(text);
+            case byte[] array -> new ByteArrayValue(array);
+            case int[] array -> new IntArrayValue(array);
+            case long[] array -> new LongArrayValue(array);
+            case Map<?, ?> map -> {
+                Map<String, NbtValue> fields = new LinkedHashMap<>();
+                map.forEach((key, nested) -> fields.put((String) key, fromPortable(nested)));
+                yield compound(fields);
+            }
+            case List<?> list -> {
+                var tags = list.stream().map(NbtValue::fromPortable).toList();
+                NbtTagId type = tags.isEmpty() ? NbtTagId.END : tags.getFirst().tagId();
+                if (tags.stream().anyMatch(tag -> tag.tagId() != type))
+                    throw new IllegalArgumentException("Mixed native NBT list types");
+                yield list(type, tags);
+            }
+            default -> throw new IllegalArgumentException("Unsupported portable NBT value: " + value);
+        };
+    }
 
     record ByteValue(byte value) implements NbtValue {
         public NbtTagId tagId() {
@@ -68,6 +116,12 @@ public sealed interface NbtValue permits NbtValue.ByteValue, NbtValue.ShortValue
     record CompoundValue(Map<String, NbtValue> values) implements NbtValue {
         public NbtTagId tagId() {
             return NbtTagId.COMPOUND;
+        }
+
+        public Map<String, Object> portableFields() {
+            Map<String, Object> fields = new LinkedHashMap<>();
+            values.forEach((name, nested) -> fields.put(name, nested.portable()));
+            return fields;
         }
     }
 

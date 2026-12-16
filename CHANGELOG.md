@@ -1,5 +1,19 @@
 # Changelog
 
+## [0.1.3] — 2026-12-17
+
+### Changed
+
+- Require World Mirror metadata schema 3 and chunk-index schema 1 for mirror imports. Upgrade older saves in World Mirror before importing; previews preserve the original metadata, index and region files.
+- Use World Mirror Format 0.2.0 and scoped schema 2 capture receipts. Preserve explicit legacy receipt decoding without treating unknown schemas as legacy data.
+- Record the normalized replay input digest before destination biome conversion and blending, separately from the installed payload proof.
+
+### Fixed
+
+- Recheck the reviewed destination content and indexed claim under the save lock before publication, and retain conflicting or unverifiable recovery evidence.
+- Verify interrupted import receipts against their mirror, dimension, coordinates and installed content before repairing the chunk index.
+- Commit new index writes to the main database with full synchronization while preserving committed WAL data in read-only legacy previews.
+
 ## [0.1.2] — 2026-11-14
 
 ### Added

@@ -5,7 +5,7 @@ import com.fasterxml.jackson.databind.JsonNode;
 /** Identifies obsolete schema headers so the importer can require migration. */
 public final class LegacyMirrorMetadata {
     private static final int UNVERSIONED_SCHEMA = 0;
-    private static final int FIRST_VERSIONED_SCHEMA = 1;
+    private static final int LAST_LEGACY_SCHEMA = 2;
 
     private LegacyMirrorMetadata() {}
 
@@ -16,6 +16,6 @@ public final class LegacyMirrorMetadata {
         if (!schema.isIntegralNumber() || !schema.canConvertToInt())
             return false;
         int version = schema.intValue();
-        return version == UNVERSIONED_SCHEMA || version == FIRST_VERSIONED_SCHEMA;
+        return version >= UNVERSIONED_SCHEMA && version <= LAST_LEGACY_SCHEMA;
     }
 }

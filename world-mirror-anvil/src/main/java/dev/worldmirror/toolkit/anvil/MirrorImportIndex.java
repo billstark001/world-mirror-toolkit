@@ -27,6 +27,13 @@ final class MirrorImportIndex {
 
     private MirrorImportIndex() {}
 
+    static void requireCurrent(Connection connection, Path database) throws IOException, SQLException {
+        int schema = ChunkIndexStore.schemaVersion(connection);
+        if (schema < ChunkIndexStore.SCHEMA_VERSION)
+            throw new IOException("upgrade the chunk index in World Mirror before importing: " + database);
+        ChunkIndexStore.requireCurrent(connection);
+    }
+
     static Map<ChunkCoordinate, ChunkRecord> indexedRegion(
             ChunkIndexStore index, String dimension, int regionX, int regionZ) throws SQLException {
         Map<ChunkCoordinate, ChunkRecord> result = new HashMap<>();
@@ -140,9 +147,11 @@ final class MirrorImportIndex {
         Files.createDirectories(plan.database().getParent());
         Connection db = DriverManager.getConnection("jdbc:sqlite:" + plan.database());
         try {
+            if (Files.size(plan.database()) > 0)
+                requireCurrent(db, plan.database());
             ChunkIndexStore.initialize(db);
             return db;
-        } catch (SQLException | RuntimeException failure) {
+        } catch (IOException | SQLException | RuntimeException failure) {
             try {
                 db.close();
             } catch (SQLException close) {

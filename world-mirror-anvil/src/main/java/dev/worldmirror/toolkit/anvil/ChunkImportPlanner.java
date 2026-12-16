@@ -8,9 +8,11 @@ import io.github.billstark001.worldmirror.format.ChunkIndexStore.ChunkCoordinate
 import io.github.billstark001.worldmirror.format.ChunkIndexStore.ChunkRecord;
 import io.github.billstark001.worldmirror.format.ChunkUpdate;
 import io.github.billstark001.worldmirror.format.ChunkUpdatePolicy;
+import io.github.billstark001.worldmirror.format.CaptureReceipt;
+import io.github.billstark001.worldmirror.format.ChunkUpdatePolicy.Assessment;
+import io.github.billstark001.worldmirror.format.ChunkUpdatePolicy.Reason;
 import io.github.billstark001.worldmirror.format.ChunkUpdatePolicy.Action;
 import io.github.billstark001.worldmirror.format.ChunkUpdatePolicy.Destination;
-import io.github.billstark001.worldmirror.format.ChunkUpdatePolicy.IndexStatus;
 import io.github.billstark001.worldmirror.format.ChunkUpdatePolicy.WritePolicy;
 import java.io.IOException;
 import java.nio.file.Files;
@@ -52,13 +54,13 @@ final class ChunkImportPlanner {
     private final ImportRegion importRegion = new ImportRegion(regions);
 
     record Decision(Path sourceRegion, int slot, ChunkUpdate update, ChunkRecord previousIndex,
-            String sourceDigest, String targetDigest, boolean replaceIndexClaim, boolean verifyOnly,
-            boolean replaceUnindexed, boolean seedReplacement, boolean receivedCapture, boolean seeded,
-            String blendEpoch, boolean retainBlend, Identity mirror, ReplaySourceRouting.Evidence routing) {
+            String sourceDigest, String targetDigest, boolean verifyOnly, boolean replaceUnindexed,
+            boolean seedReplacement, boolean receivedCapture, boolean seeded, String blendEpoch,
+            boolean retainBlend, Identity mirror, ReplaySourceRouting.Evidence routing) {
         Decision withoutBlend() {
             return new Decision(sourceRegion, slot, update, previousIndex, sourceDigest, targetDigest,
-                    replaceIndexClaim, verifyOnly, replaceUnindexed, seedReplacement, receivedCapture, seeded,
-                    null, false, mirror, routing);
+                    verifyOnly, replaceUnindexed, seedReplacement, receivedCapture, seeded, null, false,
+                    mirror, routing);
         }
     }
     private record PlanningPolicy(boolean mirror, WritePolicy writePolicy, boolean replaceUnindexed,
@@ -141,6 +143,8 @@ final class ChunkImportPlanner {
         try (var snapshot = MirrorImportIndex.Snapshot.open(
                      options.mode() == Mode.MIRROR ? database : null, saveLocked)) {
             Connection connection = snapshot.connection;
+            if (connection != null)
+                MirrorImportIndex.requireCurrent(connection, database);
             ChunkIndexStore index = connection == null ? null : new ChunkIndexStore(connection, sourceId);
             WritePolicy writePolicy =
                     options.policy() == Policy.TIMESTAMP ? WritePolicy.REPLACE_OLDER : WritePolicy.FILL_EMPTY;
@@ -223,7 +227,9 @@ final class ChunkImportPlanner {
                         "source chunk has no capture timestamp: " + sourceRegion + " slot " + slot);
             }
             var update = new ChunkUpdate(dimensionName, coordinate, sourceFacts.captureTimeMillis(),
-                    ChunkIndexStore.REPLAY_IMPORT);
+                    ChunkIndexStore.REPLAY_IMPORT,
+                    policy.routing() == null ? null : policy.routing().source(),
+                    ChunkCaptureEvidence.inputDigest(sourceChunk));
             RegionFileStore.Slot old = existing.get(slot);
             boolean identical = matches(old, next);
             Destination state = Destination.MISSING;
@@ -239,14 +245,27 @@ final class ChunkImportPlanner {
             boolean seedRow = record != null && ChunkIndexStore.SEED_GENERATED.equals(record.updateSource());
             boolean alreadyIndexed = record != null && record.updateTime() == update.captureTime()
                     && update.updateSource().equals(record.updateSource());
-            if (policy.mirror() && SeedTerrainEvidence.hasCaptureReceipt(oldChunk)
+            var scope = policy.mirror()
+                    ? new CaptureReceipt.Scope(policy.identity().nodeId(), policy.identity().sourceId(),
+                              dimensionName, coordinate.x(), coordinate.z())
+                    : null;
+            if (policy.mirror()) {
+                try {
+                    ChunkCaptureEvidence.requireValidReceipt(oldChunk, scope);
+                } catch (IllegalArgumentException invalid) {
+                    throw new IOException(
+                            "invalid destination capture receipt at " + targetRegion + " slot " + slot,
+                            invalid);
+                }
+            }
+            if (policy.mirror() && ChunkCaptureEvidence.hasReceipt(oldChunk)
                     && (seedRow || record == null || alreadyIndexed)
                     && (!seedRow || record.updateTime() == ChunkIndexStore.SEED_GENERATED_TIME)
-                    && SeedTerrainEvidence.matchesReplayReceipt(oldChunk, policy.identity().nodeId(),
-                            update.captureTime(), sourceChunk, seeded ? dimensionName : null)) {
+                    && ChunkCaptureEvidence.matches(
+                            oldChunk, scope, update, sourceChunk, seeded ? dimensionName : null)) {
                 if (!alreadyIndexed || policy.lastSyncTime() < update.captureTime()) {
                     decisions.add(new Decision(sourceRegion, slot, update, record, fingerprint(hasher, next),
-                            fingerprint(hasher, old), false, true, false, false, true, seeded, null, false,
+                            fingerprint(hasher, old), true, false, false, true, seeded, null, false,
                             policy.identity(), policy.routing()));
                 } else {
                     preserved++;
@@ -255,9 +274,10 @@ final class ChunkImportPlanner {
             }
             boolean seedTerrain = seedRow || SeedTerrainEvidence.hasReceipt(oldChunk);
             boolean seedReplacement = false;
-            IndexStatus status = IndexStatus.UNINDEXED;
+            Assessment assessment =
+                    new Assessment(record == null ? Reason.UNINDEXED : Reason.ELIGIBLE, record);
             if (policy.mirror() && old != null && timestamp && record == null
-                    && SeedTerrainEvidence.hasCaptureReceipt(oldChunk)) {
+                    && ChunkCaptureEvidence.hasReceipt(oldChunk)) {
                 preserved++;
                 continue;
             }
@@ -276,37 +296,41 @@ final class ChunkImportPlanner {
                 }
             }
             if (old != null && timestamp && seedTerrain && (seedRow || record == null)) {
-                var expectedSeed = new ChunkRecord(coordinate.x(), coordinate.z(),
-                        ChunkIndexStore.SEED_GENERATED_TIME, ChunkIndexStore.SEED_GENERATED);
+                var expectedSeed =
+                        new ChunkRecord(coordinate.x(), coordinate.z(), ChunkIndexStore.SEED_GENERATED_TIME,
+                                ChunkIndexStore.SEED_GENERATED, null, null, null, null, null, null, null);
                 if (seedRow && record.updateTime() != expectedSeed.updateTime()
-                        || ChunkUpdatePolicy.assess(update, expectedSeed, priorities)
-                                != IndexStatus.ELIGIBLE) {
+                        || ChunkUpdatePolicy.assess(update, expectedSeed, priorities).reason()
+                                != Reason.ELIGIBLE) {
                     preserved++;
                     continue;
                 }
                 seedReplacement = true;
-                status = IndexStatus.ELIGIBLE;
+                assessment = new Assessment(Reason.ELIGIBLE, expectedSeed);
             } else if ((state == Destination.PRESENT || old != null && seedTerrain) && timestamp) {
-                status = ChunkUpdatePolicy.assess(update, record, priorities);
-                if (seedTerrain && status != IndexStatus.ELIGIBLE) {
+                assessment = ChunkUpdatePolicy.assess(update, record, priorities);
+                if (seedTerrain && assessment.reason() != Reason.ELIGIBLE) {
                     preserved++;
                     continue;
                 }
             }
-            Action action = ChunkUpdatePolicy.decide(policy.writePolicy(), state, status);
+            // Input equivalence cannot establish that destination biome/blending rules are unchanged.
+            if (assessment.reason() == Reason.UNCHANGED_INPUT
+                    && ChunkCaptureEvidence.canRematerializeCurrentInput(oldChunk, scope, record))
+                assessment = new Assessment(Reason.ELIGIBLE, record);
+            Action action = ChunkUpdatePolicy.decide(policy.writePolicy(), state, assessment);
             boolean needsReceipt = alreadyIndexed ? policy.lastSyncTime() < update.captureTime()
                                                   : record == null || action == Action.WRITE;
             if (identical && policy.mirror() && needsReceipt) {
                 // Recover an interrupted index or metadata commit without rewriting the MCA.
                 String proof = fingerprint(hasher, next);
-                decisions.add(new Decision(sourceRegion, slot, update, record, proof, proof,
-                        !alreadyIndexed && state != Destination.PRESENT, true, false, false, false, seeded,
-                        null, false, policy.identity(), policy.routing()));
+                decisions.add(new Decision(sourceRegion, slot, update, record, proof, proof, true, false,
+                        false, false, seeded, null, false, policy.identity(), policy.routing()));
                 continue;
             }
             boolean overwriteUnindexed = state == Destination.PRESENT && record == null
                     && policy.replaceUnindexed() && !seedTerrain
-                    && !SeedTerrainEvidence.hasCaptureReceipt(oldChunk);
+                    && !ChunkCaptureEvidence.hasReceipt(oldChunk);
             if (identical || (action != Action.WRITE && !overwriteUnindexed)) {
                 preserved++;
                 continue;
@@ -320,7 +344,7 @@ final class ChunkImportPlanner {
                 }
             }
             decisions.add(new Decision(sourceRegion, slot, update, record, fingerprint(hasher, next),
-                    fingerprint(hasher, old), state != Destination.PRESENT, false, overwriteUnindexed,
+                    fingerprint(hasher, old), false, overwriteUnindexed,
                     seedReplacement || policy.mirror() && old != null && seedTerrain, false, seeded,
                     blendEpoch != null && SeedTerrainEvidence.canBlendReplay(sourceChunk) ? blendEpoch : null,
                     SeedTerrainEvidence.ownsBlend(oldChunk, blendEpoch), policy.identity(),

@@ -35,19 +35,23 @@ The layout follows the Minecraft version: 1.21.11 and earlier use `region`, `DIM
 
 Mirror imports preserve nonempty chunks with no matching index record by default. Use `--replace-unindexed` with the mirror timestamp policy to overwrite those chunks and record their replay capture times. The dry run reports them under `unindexed_replaced`. Indexed nonempty chunks still follow their timestamp and source priority. Both modes can fill missing and physically empty chunks, including biome-only chunks. A zero-byte MCA file is an empty region. `--policy empty-only` limits mirror imports to missing and physically empty chunks. `--policy timestamp` is mirror-only. The destination layout defaults from its own `level.dat`. Use `--destination-layout` to override it.
 
-Mirror mode requires metadata schema 2. Open World Mirror to migrate older metadata before importing. The import uses the destination's stable node ID to verify the target and its `sourceId` to open the SQLite namespace. It checks the replay endpoint against the logical source at the root of the mirror's upstream lineage. When the destination's game routing config is unavailable, pass `--world-graph path/to/world-graph.json`.
+Mirror mode requires metadata schema 3 and chunk-index schema 1. Open World Mirror to upgrade older saves before importing; Toolkit does not silently upgrade destination metadata or an existing legacy index. The import uses the destination's stable node ID to verify the target and its `sourceId` to open the SQLite namespace. It checks the replay endpoint against the logical source at the root of the mirror's upstream lineage. When the destination's game routing config is unavailable, pass `--world-graph path/to/world-graph.json`.
 
 Both mirrors and snapshots can carry an upstream edge. Toolkit checks the entire chain and its remote root. For the native graph beside `saves` or `downloaded_worlds`, the importer verifies each file-backed upstream against its saved identity and holds World Mirror's graph lease before locking the destination. With an external graph, it rechecks the supplied graph against the preview before writing. Use `--allow-source-mismatch` to confirm an import only when provenance is unavailable, such as a detached destination or a missing upstream. A known mismatch, invalid lineage, or cycle still prevents the import.
 
 If the endpoint has multiple logical worlds, pass `--replay-source remote:…` with the ID of the world the replay actually recorded. The selected source must be an endpoint candidate and match the mirror's upstream root. If routing evidence is unavailable, verify the target manually before using `--allow-source-mismatch`.
 
-Toolkit keeps World Mirror's older on-disk checks in `io.github.billstark001.worldmirror.legacy`. It treats unversioned mirror metadata and zero-byte MCA placeholders as v0. The metadata check directs v0 and v1 saves to the mod for migration.
+Toolkit keeps World Mirror's older on-disk readers in `io.github.billstark001.worldmirror.legacy`. It treats unversioned mirror metadata and zero-byte MCA placeholders as v0. Metadata schemas 0, 1 and 2 require migration in the mod. Existing legacy capture receipts remain readable through the legacy reader; unknown or future receipt schemas never fall back to legacy decoding.
 
 An all-air seed chunk in a mirror still needs valid, unmodified generation evidence before either policy can replace it. Entity or POI slots protect the terrain, and timestamp imports respect newer and higher-priority indexed updates to seed terrain.
 
-The command prints a plan before writing. When source and destination Minecraft versions differ, it asks `y/N`. Use `--yes` to accept the mismatch. `--dry-run` only prints the plan. A real import takes the save's `session.lock`, rechecks the plan, and backs up affected region files, mirror metadata, and SQLite before writing. Keep Minecraft closed during import. Each region is reopened and the imported NBT is verified before SQLite is updated. After an interrupted import, `verify_only` counts identical entries that can finish recording their index or metadata without rewriting MCA. `index` writes a JSONL packet-event index. The `schemas` and `selftest` commands report bundled support.
+The command prints a plan before writing. When source and destination Minecraft versions differ, it asks `y/N`. Use `--yes` to accept the mismatch. `--dry-run` only prints the plan. A real import takes the save's `session.lock`, rechecks the plan, and backs up affected region files, mirror metadata, and SQLite before writing. Keep Minecraft closed during import. Each region is reopened and the imported NBT is verified before SQLite is updated. Current capture receipts use schema 2 and bind the mirror, dimension, coordinates, source observation and installed payload. The normalized input digest is computed before biome conversion or blending; the installed payload has its own proof. After an interrupted import, `verify_only` counts entries whose receipt and installed content can finish recording their index or metadata without rewriting MCA. A changed destination or index requires a fresh preview. `index` writes a JSONL packet-event index. The `schemas` and `selftest` commands report bundled support.
 
 Use `--no-backup` when a backup already exists. The importer keeps a temporary rollback file only for the region it is updating and removes it when that region finishes.
+
+Mirror index writes use SQLite's `DELETE` journal mode and `FULL` synchronization, so a successful commit is readable from the main database file. Previews of older WAL databases copy and read the committed WAL together with the database; they do not discard journal data or checkpoint the destination.
+
+Capture times are ordered only for the same verified logical origin and input writer. Replay and online capture clocks are not interchangeable. Matching input content also does not prove that the prepared destination is unchanged: an untouched, verified Replay publication still goes through the current biome and blending rules when a newer observation is imported.
 
 ## Modules
 
@@ -61,7 +65,7 @@ Use `--no-backup` when a backup already exists. The importer keeps a temporary r
 | `world-mirror-cli` | Command line interface |
 | `world-mirror-gui` | Placeholder UI |
 
-The toolkit uses `world-mirror-format:0.1.4` for metadata paths, SQLite, source priority, seed provenance and region verification. During development, add `--include-build ../world-mirror/world-mirror-format` to the Gradle command. Gradle can resolve published Format releases through Ivy.
+The toolkit uses `world-mirror-format:0.2.0` for metadata paths, SQLite, update assessments, capture receipts and region verification. During development, add `--include-build ../world-mirror/world-mirror-format` to the Gradle command. Gradle can resolve published Format releases through Ivy.
 
 ## Contributing
 

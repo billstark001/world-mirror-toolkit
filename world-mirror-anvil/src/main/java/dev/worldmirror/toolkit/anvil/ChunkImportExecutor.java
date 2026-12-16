@@ -233,9 +233,10 @@ final class ChunkImportExecutor {
                 }
                 var raw = regions.chunk(incoming);
                 try {
-                    var prepared = SeedTerrainEvidence.prepareReplay(raw, decision.mirror().nodeId(),
-                            decision.update().captureTime(), decision.seedReplacement(),
-                            decision.blendEpoch(), decision.seeded() ? decision.update().dimension() : null);
+                    if (!ChunkCaptureEvidence.inputDigest(raw).equals(decision.update().inputDigest()))
+                        throw new IOException("replay input changed after preview at " + target + " slot "
+                                + decision.slot());
+                    var prepared = SeedTerrainEvidence.prepareReplay(raw, decision);
                     if (prepared != raw)
                         expected = regions.withChunk(incoming, prepared);
                 } catch (IllegalArgumentException malformed) {
@@ -307,20 +308,29 @@ final class ChunkImportExecutor {
         }
     }
 
-    private static long commit(ChunkIndexStore index, Map<Integer, StagedChunk> written) throws SQLException {
+    private long commit(ChunkIndexStore index, Map<Integer, StagedChunk> written)
+            throws SQLException, IOException {
+        if (written.isEmpty())
+            return 0;
         String dimension = written.values().iterator().next().decision().update().dimension();
-        Map<ChunkCoordinate, Long> times = new HashMap<>();
-        Set<ChunkCoordinate> replacements = new HashSet<>();
+        Map<ChunkCoordinate, ChunkRecord> expected = new HashMap<>();
+        Map<ChunkCoordinate, ChunkRecord> saved = new HashMap<>();
         long newest = 0;
+        long completedAt = Instant.now().toEpochMilli();
         for (StagedChunk chunk : written.values()) {
             Decision decision = chunk.decision();
             ChunkUpdate update = decision.update();
-            times.put(update.coordinate(), update.captureTime());
-            if (decision.replaceIndexClaim())
-                replacements.add(update.coordinate());
+            if (decision.previousIndex() != null)
+                expected.put(update.coordinate(), decision.previousIndex());
+            var nativeChunk = regions.chunk(chunk.expected());
+            saved.put(update.coordinate(),
+                    ChunkCaptureEvidence.indexRecord(
+                            decision, nativeChunk, decision.verifyOnly() ? null : completedAt));
             newest = Math.max(newest, update.captureTime());
         }
-        index.recordUpdates(dimension, times, ChunkIndexStore.REPLAY_IMPORT, replacements);
+        if (!index.publishVerified(dimension, expected, saved).isEmpty())
+            throw new IOException(
+                    "destination index changed after preview; installed captures retained for recovery");
         return newest;
     }
 

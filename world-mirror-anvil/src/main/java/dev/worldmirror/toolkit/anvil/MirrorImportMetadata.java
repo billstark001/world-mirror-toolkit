@@ -19,7 +19,6 @@ record MirrorImportMetadata(ObjectNode document, Identity identity, long lastSyn
     record Identity(String sourceId, String nodeId, String parentNodeId, String kind, String role) {}
 
     private static final ObjectMapper JSON = new ObjectMapper();
-    private static final int GRAPH_METADATA_SCHEMA = 2;
     private static final int MAX_METADATA_BYTES = 16 * 1024 * 1024;
 
     static MirrorImportMetadata read(Path file) throws IOException {
@@ -44,7 +43,7 @@ record MirrorImportMetadata(ObjectNode document, Identity identity, long lastSyn
             throw new IOException("upgrade the mirror metadata in World Mirror before importing: " + file);
         }
         if (!schema.isIntegralNumber() || !schema.canConvertToInt()
-                || schema.intValue() != GRAPH_METADATA_SCHEMA) {
+                || schema.intValue() != MirrorFormat.METADATA_SCHEMA) {
             throw new IOException("unsupported mirror metadata format/schema in " + file);
         }
         String sourceId = textField(value, "sourceId");

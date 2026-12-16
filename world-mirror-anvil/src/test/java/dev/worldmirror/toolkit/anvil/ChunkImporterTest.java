@@ -28,12 +28,15 @@ class ChunkImporterTest extends ChunkImportFixture {
         Path wal = database.resolveSibling(database.getFileName() + "-wal");
         Path shm = database.resolveSibling(database.getFileName() + "-shm");
         try (var connection = openIndex(destination); var statement = connection.createStatement()) {
+            var index = new ChunkIndexStore(connection, SOURCE);
+            recordClaims(index, "minecraft:overworld",
+                    Map.of(new ChunkIndexStore.ChunkCoordinate(0, 0), CAPTURE),
+                    ChunkIndexStore.REPLAY_IMPORT);
+            statement.execute("PRAGMA journal_mode=WAL");
             statement.execute("PRAGMA wal_checkpoint(TRUNCATE)");
             statement.execute("PRAGMA wal_autocheckpoint=0");
-            var index = new ChunkIndexStore(connection, SOURCE);
-            index.recordUpdates("minecraft:overworld",
-                    Map.of(new ChunkIndexStore.ChunkCoordinate(0, 0), CAPTURE + 1),
-                    ChunkIndexStore.REPLAY_IMPORT);
+            statement.executeUpdate(
+                    "UPDATE chunks SET update_time=" + (CAPTURE + 1) + ",base_time=" + (CAPTURE + 1));
             byte[] databaseBefore = Files.readAllBytes(database);
             byte[] walBefore = Files.readAllBytes(wal);
             byte[] shmBefore = Files.readAllBytes(shm);
@@ -120,9 +123,8 @@ class ChunkImporterTest extends ChunkImportFixture {
         Files.createDirectories(database.getParent());
         try (var connection = DriverManager.getConnection("jdbc:sqlite:" + database)) {
             ChunkIndexStore.initialize(connection);
-            new ChunkIndexStore(connection, SOURCE)
-                    .recordUpdates("minecraft:overworld",
-                            Map.of(new ChunkIndexStore.ChunkCoordinate(0, 0), 1_000L), "world_mirror");
+            recordClaims(new ChunkIndexStore(connection, SOURCE), "minecraft:overworld",
+                    Map.of(new ChunkIndexStore.ChunkCoordinate(0, 0), 1_000L), "world_mirror");
             try (var sql = connection.createStatement()) {
                 // Indexes created before replay imports have no registered replay rule.
                 sql.executeUpdate("DELETE FROM update_sources WHERE update_source='replay_import'");
@@ -166,11 +168,11 @@ class ChunkImporterTest extends ChunkImportFixture {
         String dimension = "minecraft:overworld";
         try (var connection = openIndex(destination)) {
             var index = new ChunkIndexStore(connection, SOURCE);
-            index.recordUpdates(dimension, Map.of(new ChunkIndexStore.ChunkCoordinate(1, 0), CAPTURE + 1),
-                    "world_mirror");
-            index.recordUpdates(
-                    dimension, Map.of(new ChunkIndexStore.ChunkCoordinate(2, 0), CAPTURE - 1), "player");
-            index.recordUpdates(dimension, Map.of(new ChunkIndexStore.ChunkCoordinate(3, 0), CAPTURE - 1),
+            recordClaims(index, dimension, Map.of(new ChunkIndexStore.ChunkCoordinate(1, 0), CAPTURE + 1),
+                    ChunkIndexStore.REPLAY_IMPORT);
+            recordPlayerClaim(
+                    index, dimension, new ChunkIndexStore.ChunkCoordinate(2, 0), CAPTURE - 1, destination);
+            recordClaims(index, dimension, Map.of(new ChunkIndexStore.ChunkCoordinate(3, 0), CAPTURE - 1),
                     "unregistered");
         }
         var importer = new ChunkImporter();
@@ -198,8 +200,10 @@ class ChunkImporterTest extends ChunkImportFixture {
         }
         try (var connection = openIndex(destination)) {
             var index = new ChunkIndexStore(connection, SOURCE);
-            assertTrue(index.queryAll(dimension).contains(
-                    new ChunkIndexStore.ChunkRecord(0, 0, CAPTURE, "replay_import")));
+            var row = index.queryChunk(dimension, 0, 0);
+            assertEquals(CAPTURE, row.updateTime());
+            assertEquals("replay_import", row.updateSource());
+            assertEquals(ORIGIN, row.baseOrigin());
         }
         assertEquals(0, importer.plan(options, true).chunksToWrite());
     }
@@ -214,9 +218,8 @@ class ChunkImporterTest extends ChunkImportFixture {
         var importer = new ChunkImporter();
         var options = mirrorOptions(source, destination);
         try (var connection = openIndex(destination)) {
-            new ChunkIndexStore(connection, SOURCE)
-                    .recordUpdates("minecraft:overworld",
-                            Map.of(new ChunkIndexStore.ChunkCoordinate(0, 0), CAPTURE - 1), "world_mirror");
+            recordClaims(new ChunkIndexStore(connection, SOURCE), "minecraft:overworld",
+                    Map.of(new ChunkIndexStore.ChunkCoordinate(0, 0), CAPTURE - 1), "world_mirror");
         }
         var preview = importer.plan(options);
         assertEquals(1, preview.newerReplaced());
@@ -293,9 +296,8 @@ class ChunkImporterTest extends ChunkImportFixture {
         writeRegion(destination, Map.of(new ChunkPos(0, 0), chunk(0, "minecraft:air", CAPTURE + 1)));
         writeMirrorMetadata(destination);
         try (var connection = openIndex(destination)) {
-            new ChunkIndexStore(connection, SOURCE)
-                    .recordUpdates("minecraft:overworld",
-                            Map.of(new ChunkIndexStore.ChunkCoordinate(0, 0), CAPTURE + 1), "world_mirror");
+            recordClaims(new ChunkIndexStore(connection, SOURCE), "minecraft:overworld",
+                    Map.of(new ChunkIndexStore.ChunkCoordinate(0, 0), CAPTURE + 1), "world_mirror");
         }
         var importer = new ChunkImporter();
         var options = mirrorOptions(source, destination);
@@ -323,9 +325,8 @@ class ChunkImporterTest extends ChunkImportFixture {
         writeMirrorMetadata(destination);
         byte[] original = Files.readAllBytes(region(destination));
         try (var connection = openIndex(destination); var sql = connection.createStatement()) {
-            new ChunkIndexStore(connection, SOURCE)
-                    .recordUpdates("minecraft:overworld",
-                            Map.of(new ChunkIndexStore.ChunkCoordinate(0, 0), CAPTURE + 1), "world_mirror");
+            recordClaims(new ChunkIndexStore(connection, SOURCE), "minecraft:overworld",
+                    Map.of(new ChunkIndexStore.ChunkCoordinate(0, 0), CAPTURE + 1), "world_mirror");
             sql.execute("CREATE TRIGGER fail_import BEFORE UPDATE ON chunks "
                     + "BEGIN SELECT RAISE(FAIL, 'test index failure'); END");
         }

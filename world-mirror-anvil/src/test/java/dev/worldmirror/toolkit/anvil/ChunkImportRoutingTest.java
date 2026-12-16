@@ -15,10 +15,13 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 class ChunkImportRoutingTest extends ChunkImportFixture {
-    @Test
-    void oldMirrorMetadataMustBeMigratedByWorldMirrorBeforeImporting() throws Exception {
+    @ParameterizedTest
+    @ValueSource(strings = {"", "\"metadataSchema\":0,", "\"metadataSchema\":1,", "\"metadataSchema\":2,"})
+    void oldMirrorMetadataMustBeMigratedByWorldMirrorBeforeImporting(String schema) throws Exception {
         Path source = source();
         Path destination = destination();
         writeRegion(source, Map.of(new ChunkPos(0, 0), chunk(0, "minecraft:stone", CAPTURE)));
@@ -28,8 +31,8 @@ class ChunkImportRoutingTest extends ChunkImportFixture {
         var preview = importer.plan(options);
         Path metadata = destination.resolve("worldmirror_meta.json");
         byte[] legacy = """
-                {"format":"worldmirror","metadataSchema":1,"sourceId":"server:example.test","lastSyncTime":0}
-                """.getBytes(java.nio.charset.StandardCharsets.UTF_8);
+                {"format":"worldmirror",%s"sourceId":"server:example.test","lastSyncTime":0}
+                """.formatted(schema).getBytes(java.nio.charset.StandardCharsets.UTF_8);
         Files.write(metadata, legacy);
 
         assertTrue(assertThrows(IOException.class, () -> importer.plan(options))
@@ -72,14 +75,17 @@ class ChunkImportRoutingTest extends ChunkImportFixture {
         importer.execute(plan, false);
 
         var saved = new com.fasterxml.jackson.databind.ObjectMapper().readTree(metadata.toFile());
-        assertEquals(2, saved.path("metadataSchema").intValue());
+        assertEquals(3, saved.path("metadataSchema").intValue());
         assertEquals("mirror:first", saved.path("nodeId").textValue());
         assertEquals("remote:logical-source", saved.path("parentNodeId").textValue());
         assertEquals(CAPTURE, saved.path("lastSyncTime").longValue());
         assertEquals("VOID", saved.path("generation").path("mode").textValue());
         try (var connection = openIndex(destination)) {
-            assertEquals(List.of(new ChunkIndexStore.ChunkRecord(0, 0, CAPTURE, "replay_import")),
-                    new ChunkIndexStore(connection, indexSource).queryAll("minecraft:overworld"));
+            var rows = new ChunkIndexStore(connection, indexSource).queryAll("minecraft:overworld");
+            assertEquals(1, rows.size());
+            assertEquals(CAPTURE, rows.getFirst().updateTime());
+            assertEquals("replay_import", rows.getFirst().updateSource());
+            assertEquals(null, rows.getFirst().baseOrigin());
             assertTrue(new ChunkIndexStore(connection, SOURCE).queryAll("minecraft:overworld").isEmpty());
         }
     }

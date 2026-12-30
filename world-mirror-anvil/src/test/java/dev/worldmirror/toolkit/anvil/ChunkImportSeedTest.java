@@ -8,6 +8,7 @@ import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import dev.worldmirror.toolkit.core.ChunkPos;
 import io.github.billstark001.worldmirror.format.ChunkIndexStore;
 import io.github.billstark001.worldmirror.format.SeedTerrainDigest;
@@ -61,12 +62,8 @@ class ChunkImportSeedTest extends ChunkImportFixture {
     void timestampImportOnlyReplacesSeedTerrainThatMatchesItsCurrentReceipt() throws Exception {
         Path source = source();
         Path destination = destination();
-        String epoch = "16ce57f5-32df-4590-8d9b-1f05e079f044";
-        Files.writeString(destination.resolve("worldmirror_meta.json"), """
-                {"format":"worldmirror","metadataSchema":3,"nodeId":"mirror:test",
-                 "parentNodeId":"remote:logical-source","kind":"MIRROR","role":"SYNC","sourceId":"%s",
-                 "lastSyncTime":0,"generation":{"mode":"SEEDED","seedEpoch":"%s"}}
-                """.formatted(SOURCE, epoch));
+        String epoch = EPOCH;
+        writeSeededMetadata(destination, false);
         writeRegion(source,
                 Map.of(new ChunkPos(0, 0), chunk(0, "minecraft:stone", CAPTURE), new ChunkPos(1, 0),
                         chunk(1, "minecraft:stone", CAPTURE), new ChunkPos(2, 0),
@@ -117,7 +114,7 @@ class ChunkImportSeedTest extends ChunkImportFixture {
 
     @Test
     void marksOnlyFullSeededOverworldBordersAndRecoversAStampedWrite() throws Exception {
-        Path source = source(Map.of("minecraft:overworld", 10, "minecraft:the_nether", 1));
+        Path source = source(Map.of("minecraft:overworld", 9, "minecraft:the_nether", 1));
         Path destination = destination();
         writeSeededMetadata(destination, true);
         var imported = new HashMap<ChunkPos, NbtValue.CompoundValue>();
@@ -132,7 +129,9 @@ class ChunkImportSeedTest extends ChunkImportFixture {
                 Map.of("min_section", NbtValue.intValue(0), "max_section", NbtValue.intValue(16)));
         imported.put(
                 new ChunkPos(33, 0), withTag(fullChunk(33, 0), SeedTerrainDigest.BLENDING_DATA, nativeBlend));
-        imported.put(new ChunkPos(34, 0), withTag(fullChunk(34, 0), "Status", NbtValue.stringValue("noise")));
+        var incomplete = withTag(fullChunk(34, 0), "Status", NbtValue.stringValue("noise"));
+        assertFalse(SeedTerrainEvidence.canBlendReplay(incomplete));
+        assertThrows(IOException.class, () -> ChunkFacts.requireImportable(incomplete));
         var foreign = NbtValue.compound(Map.of(SeedTerrainDigest.BLENDING_ATTACHMENT,
                 NbtValue.stringValue("foreign"), SeedTerrainDigest.ATTACHMENT,
                 NbtValue.stringValue("foreign seed"), CaptureReceipt.ATTACHMENT,
@@ -165,7 +164,7 @@ class ChunkImportSeedTest extends ChunkImportFixture {
         assertTrue(ChunkCaptureEvidence.hasReceipt(border));
         assertFalse(regions.chunk(left.get(63)).values().containsKey(SeedTerrainDigest.BLENDING_DATA));
         assertEquals(nativeBlend, regions.chunk(right.get(1)).values().get(SeedTerrainDigest.BLENDING_DATA));
-        assertFalse(regions.chunk(right.get(2)).values().containsKey(SeedTerrainDigest.BLENDING_DATA));
+        assertFalse(right.containsKey(2));
         assertFalse(regions.chunk(regions.read(destination.resolve(netherRegion)).get(0))
                         .values()
                         .containsKey(SeedTerrainDigest.BLENDING_DATA));
@@ -303,7 +302,6 @@ class ChunkImportSeedTest extends ChunkImportFixture {
         Path destination = destination();
         Path metadata = destination.resolve("worldmirror_meta.json");
         writeMirrorMetadata(destination);
-        String voidMetadata = Files.readString(metadata);
         String priorEpoch = "16ce57f5-32df-4590-8d9b-1f05e079f044";
         writeRegion(source,
                 Map.of(new ChunkPos(0, 0), chunk(0, "minecraft:stone", CAPTURE), new ChunkPos(1, 0),
@@ -322,9 +320,7 @@ class ChunkImportSeedTest extends ChunkImportFixture {
         var options = mirrorOptions(source, destination);
         assertEquals(
                 1, importer.plan(options).newerReplaced(), "removed seed with ordinary terrain retained");
-        Files.writeString(metadata,
-                voidMetadata.replace("\"mode\":\"VOID\"",
-                        "\"mode\":\"SEEDED\",\"seedEpoch\":\"e85e5d22-fb32-4e25-b59e-0bdd87bb26c2\""));
+        setSeededGeneration(metadata, "e85e5d22-fb32-4e25-b59e-0bdd87bb26c2", false);
         var plan = importer.plan(options);
         assertEquals(1, plan.newerReplaced(), "terrain retained under a new seed epoch");
         assertEquals(2, plan.preserved());
@@ -364,11 +360,8 @@ class ChunkImportSeedTest extends ChunkImportFixture {
     }
 
     private static void writeSeededMetadata(Path destination, boolean blend) throws IOException {
-        Files.writeString(destination.resolve("worldmirror_meta.json"), """
-                {"format":"worldmirror","metadataSchema":3,"nodeId":"mirror:test",
-                 "parentNodeId":"remote:logical-source","kind":"MIRROR","role":"SYNC","sourceId":"%s",
-                 "lastSyncTime":0,"generation":{"mode":"SEEDED","seedEpoch":"%s","blendTerrain":%s}}
-                """.formatted(SOURCE, EPOCH, blend));
+        writeGraphMetadata(destination, "mirror:test", SOURCE);
+        setSeededGeneration(destination.resolve("worldmirror_meta.json"), EPOCH, blend);
     }
 
     private static Map<ChunkPos, NbtValue.CompoundValue> filteredRegion(

@@ -184,7 +184,7 @@ final class ReplaySourceRouting {
         return new Evidence(request, graph, candidates, trace, null);
     }
 
-    private static GraphSource graphSource(Path save, Path requested) throws IOException {
+    static GraphSource graphSource(Path save, Path requested) throws IOException {
         Path directory = nativeGraphDirectory(save);
         Path nativeGraph = directory == null ? null : findNativeGraph(directory);
         if (requested == null)

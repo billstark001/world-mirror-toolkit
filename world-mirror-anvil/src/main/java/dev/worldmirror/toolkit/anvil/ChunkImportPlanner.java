@@ -64,7 +64,8 @@ final class ChunkImportPlanner {
         }
     }
     private record PlanningPolicy(boolean mirror, WritePolicy writePolicy, boolean replaceUnindexed,
-            int dataVersion, long lastSyncTime, Identity identity, ReplaySourceRouting.Evidence routing) {}
+            int dataVersion, int destinationVersion, long lastSyncTime, Identity identity,
+            ReplaySourceRouting.Evidence routing) {}
     private record PlannedRegion(List<Decision> decisions, int missing, int empty, int newer, int preserved) {
     }
 
@@ -110,11 +111,15 @@ final class ChunkImportPlanner {
         }
         requireRecoveredSave(destination);
         AnalysisExportMetadata export = AnalysisExportMetadata.read(source);
-        WorldSaveVersion sourceVersion = WorldSaveVersion.read(source);
-        if (sourceVersion.dataVersion() != export.dataVersion()) {
-            throw new IOException("source level.dat and export manifest DataVersion disagree");
+        WorldSaveVersion sourceVersion = AnvilVersion.readSave(source);
+        if (sourceVersion.dataVersion() != export.dataVersion()
+                || !sourceVersion.minecraftVersion().equals(export.minecraftVersion())) {
+            throw new IOException("source level.dat and export manifest version disagree");
         }
-        WorldSaveVersion targetVersion = WorldSaveVersion.read(destination);
+        WorldSaveVersion targetVersion = AnvilVersion.readSave(destination);
+        if (sourceVersion.dataVersion() > targetVersion.dataVersion())
+            throw new IOException("cannot downgrade replay chunks from DataVersion "
+                    + sourceVersion.dataVersion() + " to " + targetVersion.dataVersion());
         WorldLayout sourceLayout = WorldLayout.parse(export.layout(), export.minecraftVersion());
         WorldLayout targetLayout =
                 WorldLayout.parse(options.destinationLayout(), targetVersion.minecraftVersion());
@@ -132,7 +137,7 @@ final class ChunkImportPlanner {
             sourceId = mirror.sourceId();
             lastSyncTime = metadata.lastSyncTime();
             seeded = metadata.seeded();
-            blendEpoch = metadata.blendEpoch(mirrorPaths.metadata());
+            blendEpoch = metadata.blendEpoch();
             sourceRouting = ReplaySourceRouting.verify(destination, mirror.nodeId(), mirror.parentNodeId(),
                     export.sourceKey(), routing, options.allowSourceMismatch());
             requireIndexFiles(database);
@@ -141,7 +146,7 @@ final class ChunkImportPlanner {
         }
 
         try (var snapshot = MirrorImportIndex.Snapshot.open(
-                     options.mode() == Mode.MIRROR ? database : null, saveLocked)) {
+                     options.mode() == Mode.MIRROR ? database : null, saveLocked, source, destination)) {
             Connection connection = snapshot.connection;
             if (connection != null)
                 MirrorImportIndex.requireCurrent(connection, database);
@@ -155,13 +160,18 @@ final class ChunkImportPlanner {
                         "upgrade the chunk index in World Mirror before a timestamp import: " + database);
             }
             var policy = new PlanningPolicy(options.mode() == Mode.MIRROR, writePolicy, replaceUnindexed,
-                    export.dataVersion(), lastSyncTime, mirror, sourceRouting);
+                    export.dataVersion(), targetVersion.dataVersion(), lastSyncTime, mirror, sourceRouting);
             PlanSummary summary = new PlanSummary();
             Set<Path> sourceDirectories = new HashSet<>();
             Set<Path> targetDirectories = new HashSet<>();
             MessageDigest hasher = sha256();
             for (String dimensionName : new TreeSet<>(export.chunksByDimension().keySet())) {
-                DimensionKey dimension = new DimensionKey(dimensionName);
+                DimensionKey dimension;
+                try {
+                    dimension = new DimensionKey(dimensionName);
+                } catch (IllegalArgumentException invalid) {
+                    throw new IOException("unsafe analysis dimension: " + dimensionName, invalid);
+                }
                 Path sourceDir = regionDirectory(source, sourceLayout, dimension);
                 Path targetDir = regionDirectory(destination, targetLayout, dimension);
                 if (!sourceDirectories.add(sourceDir) || !targetDirectories.add(targetDir)) {
@@ -216,15 +226,19 @@ final class ChunkImportPlanner {
             var coordinate = new ChunkCoordinate(regionX * 32 + slot % 32, regionZ * 32 + slot / 32);
             RegionFileStore.Slot next = slotEntry.getValue();
             var sourceChunk = regions.chunk(next);
+            try {
+                ChunkFacts.requireImportable(sourceChunk);
+                AnvilBiomes.validate(sourceChunk, seeded ? dimensionName : null);
+            } catch (IOException | IllegalArgumentException invalid) {
+                throw new IOException("unsafe analysis export at " + sourceRegion + " slot " + slot + ": "
+                                + invalid.getMessage(),
+                        invalid);
+            }
             ChunkFacts sourceFacts = ChunkFacts.from(sourceChunk, next.timestampSeconds());
             if (sourceFacts.x() != coordinate.x() || sourceFacts.z() != coordinate.z()
                     || sourceFacts.dataVersion() != policy.dataVersion()) {
                 throw new IOException(
                         "source chunk coordinate/DataVersion mismatch at " + sourceRegion + " slot " + slot);
-            }
-            if (sourceFacts.captureTimeMillis() <= 0) {
-                throw new IOException(
-                        "source chunk has no capture timestamp: " + sourceRegion + " slot " + slot);
             }
             var update = new ChunkUpdate(dimensionName, coordinate, sourceFacts.captureTimeMillis(),
                     ChunkIndexStore.REPLAY_IMPORT,
@@ -236,8 +250,18 @@ final class ChunkImportPlanner {
             NbtValue.CompoundValue oldChunk = null;
             if (old != null) {
                 oldChunk = identical ? sourceChunk : regions.chunk(old);
-                ChunkFacts oldFacts =
-                        identical ? sourceFacts : ChunkFacts.from(oldChunk, old.timestampSeconds());
+                ChunkFacts oldFacts;
+                try {
+                    oldFacts = identical ? sourceFacts : ChunkFacts.from(oldChunk, old.timestampSeconds());
+                } catch (IllegalArgumentException invalid) {
+                    throw new IOException(
+                            "invalid destination at " + targetRegion + " slot " + slot, invalid);
+                }
+                if (oldFacts.x() != coordinate.x() || oldFacts.z() != coordinate.z()
+                        || oldFacts.dataVersion() <= 0
+                        || oldFacts.dataVersion() > policy.destinationVersion())
+                    throw new IOException("destination chunk coordinate/DataVersion mismatch at "
+                            + targetRegion + " slot " + slot);
                 state = oldFacts.noBlocks() ? Destination.EMPTY : Destination.PRESENT;
             }
             ChunkRecord record = indexed.get(coordinate);

@@ -29,6 +29,7 @@ include(
     "world-mirror-replay",
     "world-mirror-protocol",
     "world-mirror-anvil",
+    "world-mirror-dh",
     "world-mirror-cli",
     "world-mirror-gui"
 )

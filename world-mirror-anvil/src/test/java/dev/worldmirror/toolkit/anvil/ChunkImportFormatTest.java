@@ -90,7 +90,7 @@ class ChunkImportFormatTest extends ChunkImportFixture {
         Path destination = destination();
         writeMirrorMetadata(destination);
         Path metadata = destination.resolve("worldmirror_meta.json");
-        Files.writeString(metadata, Files.readString(metadata).replace("\"VOID\"", "\"SEEDED\""));
+        setSeededGeneration(metadata, EPOCH, false);
         var raw = mirrorBiome(chunk(0, "minecraft:stone", CAPTURE));
         String input = ChunkCaptureEvidence.inputDigest(raw);
         writeRegion(source, Map.of(new ChunkPos(0, 0), raw));
@@ -196,7 +196,7 @@ class ChunkImportFormatTest extends ChunkImportFixture {
         var options = mirrorOptions(source, destination);
         importer.execute(importer.plan(options), false);
         Path metadata = destination.resolve("worldmirror_meta.json");
-        Files.writeString(metadata, Files.readString(metadata).replace("\"VOID\"", "\"SEEDED\""));
+        setSeededGeneration(metadata, EPOCH, false);
         var latest = mirrorBiome(chunk(0, "minecraft:stone", CAPTURE + 1));
         assertEquals(ChunkCaptureEvidence.inputDigest(first), ChunkCaptureEvidence.inputDigest(latest));
         writeRegion(source, Map.of(new ChunkPos(0, 0), latest));

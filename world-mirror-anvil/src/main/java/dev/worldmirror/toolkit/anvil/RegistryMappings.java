@@ -35,7 +35,7 @@ public final class RegistryMappings {
         InputStream stream = RegistryMappings.class.getClassLoader().getResourceAsStream(resource);
         if (stream == null)
             throw new ParseException("no bundled registry mappings for " + minecraftVersion);
-        try (InputStream inflated = new GZIPInputStream(stream)) {
+        try (stream; InputStream inflated = new GZIPInputStream(stream)) {
             return load(inflated);
         }
     }
@@ -50,8 +50,10 @@ public final class RegistryMappings {
             node.path("Properties")
                     .fields()
                     .forEachRemaining(entry -> properties.put(entry.getKey(), entry.getValue().asText()));
-            blockStates.put(Integer.parseInt(key),
-                    new BlockState(node.path("Name").asText("minecraft:air"), properties));
+            String name = node.path("Name").textValue();
+            if (name == null || name.isBlank())
+                throw new ParseException("missing block name for registry id " + key);
+            blockStates.put(Integer.parseInt(key), new BlockState(name, properties));
         });
         Map<Integer, String> blockEntityTypes = new LinkedHashMap<>();
         JsonNode entityTypes = root.path("block_entity_types");
@@ -68,14 +70,7 @@ public final class RegistryMappings {
 
     public NbtValue.CompoundValue blockStateNbt(int globalId) {
         BlockState state = requireBlockState(globalId);
-        Map<String, NbtValue> out = new LinkedHashMap<>();
-        out.put("Name", NbtValue.stringValue(state.name()));
-        if (!state.properties().isEmpty()) {
-            Map<String, NbtValue> properties = new LinkedHashMap<>();
-            state.properties().forEach((key, value) -> properties.put(key, NbtValue.stringValue(value)));
-            out.put("Properties", NbtValue.compound(properties));
-        }
-        return NbtValue.compound(out);
+        return AnvilVersion.chunk(dataVersion).blocks.encode(state.name(), state.properties());
     }
 
     public String blockStateName(int globalId) {

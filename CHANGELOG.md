@@ -1,5 +1,27 @@
 # Changelog
 
+## [0.1.4] — 2026-12-30
+
+### Added
+
+- Preview and repair historical Nether replay gaps in an isolated copy. Explicitly opt into estimates based on the nearest trustworthy lower biome grid when original evidence is unavailable.
+- Inspect Distant Horizons data, prepare a separate instance without the selected dimension’s cache and compare matching coordinates. Preserve the original databases and transaction files.
+- Expose both workflows through the CLI and desktop application.
+
+### Changed
+
+- Share generation metadata checks, packed palette validation and biome remapping with World Mirror Format 0.2.1. Keep metadata schema 3, index 1 and receipt 2.
+- Check bundled registries in `selftest` and remove the unused NBT library probe and dependencies.
+
+### Fixed
+
+- Preserve air sections, roof biomes and valid light in recorded terrain while retaining whole-column placeholder protection.
+- Encode 26.3 block states and properties in the native format. Reject unsafe analysis exports and downgrades before writing.
+- Read both native biome grids and lowercase status in 26.4 and 26.4.1 saves. Keep the original version on imported older chunks.
+- Preserve native modified UTF-8 strings on region and recovery writes. Read four-byte Unicode sequences from older Toolkit exports.
+- Reject inconsistent save versions, unsupported destinations, invalid coordinates, malformed light or block entities and incomplete analysis exports before import.
+- Require verifiable evidence for backup recovery even when the repair report is missing. Keep estimated results separate from recorded observations.
+
 ## [0.1.3] — 2026-12-17
 
 ### Changed

@@ -39,11 +39,6 @@ public enum WorldLayout {
             String subdir = dimension.saveSubdirectory();
             return ".".equals(subdir) ? worldRoot : worldRoot.resolve(subdir);
         }
-        String[] parts = dimension.value().split(":", 2);
-        if (parts.length != 2 || !parts[0].matches("[a-z0-9_.-]+") || !parts[1].matches("[a-z0-9_./-]+")
-                || parts[1].contains("..")) {
-            throw new IllegalArgumentException("unsafe dimension key " + dimension.value());
-        }
-        return worldRoot.resolve("dimensions").resolve(parts[0]).resolve(parts[1]);
+        return worldRoot.resolve("dimensions").resolve(dimension.value().replace(':', '/'));
     }
 }

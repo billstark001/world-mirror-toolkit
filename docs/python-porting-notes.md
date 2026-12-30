@@ -14,12 +14,12 @@ Ported from the Python draft:
 - Block-state palette conversion from network global state IDs to Anvil section palettes.
 - Block entity NBT extraction and rewrite with `x`, `y`, `z`, and `id`.
 - Chunk light decoding and section `BlockLight` / `SkyLight` attachment.
+- Biome palette reconstruction from the replay configuration registry, including air sections in accepted columns. See [compatibility](compatibility.md) for supported versions and [replay repair](replay-repair.md) for historical data.
 - Dimension timeline tracking from login/respawn packets.
 
 Still pending from the Python draft:
 
 - Entity/player-state recovery into vanilla entity/player NBT.
-- Biome registry reconstruction. Current 26.1.2 export writes a valid `minecraft:plains` placeholder biome palette so chunks remain readable.
 - Heightmap reconstruction or reliable heightmap conversion.
 - Fully automated packet schema generation from protocol registration code.
 

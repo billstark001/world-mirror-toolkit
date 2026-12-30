@@ -237,8 +237,7 @@ final class ChunkImportExecutor {
                         throw new IOException("replay input changed after preview at " + target + " slot "
                                 + decision.slot());
                     var prepared = SeedTerrainEvidence.prepareReplay(raw, decision);
-                    if (prepared != raw)
-                        expected = regions.withChunk(incoming, prepared);
+                    expected = regions.encode(incoming.timestampSeconds(), prepared);
                 } catch (IllegalArgumentException malformed) {
                     throw new IOException(
                             "invalid replay terrain at " + target + " slot " + decision.slot(), malformed);
@@ -276,7 +275,7 @@ final class ChunkImportExecutor {
                 }
             }
             return new RegionMerge.Verification<>(true, expected.keySet(), Set.of());
-        } catch (IOException failure) {
+        } catch (IOException | RuntimeException failure) {
             if (replaced) {
                 try {
                     regions.restore(target, original);

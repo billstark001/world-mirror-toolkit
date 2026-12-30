@@ -2,7 +2,7 @@ plugins { base }
 
 allprojects {
     group = "dev.worldmirror"
-    version = "0.1.3"
+    version = "0.1.4"
 }
 
 subprojects {

@@ -12,13 +12,13 @@ Status: complete for the 26.1.2 replay sample.
 
 ## Phase 2: convert packet chunks into conventional Anvil chunks
 
-- Add block-state registry resources: network global state id -> `{Name, Properties}`.
+- Map network global state IDs to the target version’s native block-state representation.
 - Decode `PalettedContainer` sections into disk `sections[].block_states`.
-- Decode biome palette and stop writing biome placeholders.
+- Reconstruct biome grids from the recording for every terrain section in an accepted column.
 - Write light arrays into the right section tags.
 - Generate heightmaps or copy reliable network heightmaps.
 
-Status: block states, light arrays, and replay-sourced biome palettes are implemented for 26.1.2 and 26.2, with 26.3 mappings and schema ready. Heightmaps are not yet written.
+The exporter writes block states, light and replay biome grids for 26.1.2, 26.2 and 26.3. The 26.3 tests use synthetic recordings. Heightmaps remain open.
 
 ## Phase 3: stateful replay merge
 
@@ -36,8 +36,8 @@ Status: world identity, dimension, and dimension-type height tracking are verifi
 - Add explicit `analysis` vs `playable` modes.
 - Provide a data-fixer boundary: this toolkit should not start Minecraft, but it can optionally prepare resources for an external fixer pipeline.
 
-## Phase 5: integration with world-mirror
+## Shared contracts and offline recovery
 
-- Keep toolkit logic as libraries.
-- Expose stable service APIs usable from a mod-side toolchain.
-- Share registry/palette/Anvil utility code without requiring the standalone CLI to start Minecraft.
+The mod and Toolkit use World Mirror Format for portable terrain algorithms and storage contracts. Toolkit keeps ReplayMod and Distant Horizons integration in offline services shared by the CLI and GUI. The mod owns native save upgrades and world generation. See the [module boundaries](../README.md#module-boundaries).
+
+Historical replay repair and DH comparison operate on independent copies. Keep estimated biomes visibly distinct from original evidence. Further replay versions need matching packet definitions, registry mappings and native readback tests.

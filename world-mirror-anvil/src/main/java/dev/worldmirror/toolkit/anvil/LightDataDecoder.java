@@ -1,76 +1,61 @@
 package dev.worldmirror.toolkit.anvil;
 
 import dev.worldmirror.toolkit.core.ByteCursor;
-import java.util.ArrayList;
+import java.util.BitSet;
 import java.util.LinkedHashMap;
-import java.util.List;
+import dev.worldmirror.toolkit.core.ParseException;
 import java.util.Map;
 
 final class LightDataDecoder {
-    DecodeResult decode(byte[] raw, int minLightSectionY) {
+    // One entry per signed-byte terrain Y, plus the two light boundaries.
+    private static final int MAX_SECTIONS = 258;
+    private static final int LIGHT_BYTES = 2048;
+
+    DecodeResult decode(byte[] raw, int minLightSectionY, int terrainSections) {
         ByteCursor cursor = new ByteCursor(raw);
-        List<String> warnings = new ArrayList<>();
         try {
-            List<Integer> skyMask = setBits(readLongArray(cursor));
-            List<Integer> blockMask = setBits(readLongArray(cursor));
-            readLongArray(cursor);
-            readLongArray(cursor);
-            List<byte[]> skyUpdates = readByteArrayList(cursor);
-            List<byte[]> blockUpdates = readByteArrayList(cursor);
-            Map<Integer, byte[]> sky = attach(minLightSectionY, skyMask, skyUpdates);
-            Map<Integer, byte[]> block = attach(minLightSectionY, blockMask, blockUpdates);
-            if (cursor.offset() != raw.length) {
-                warnings.add("light buffer ended at " + cursor.offset() + ", length " + raw.length);
-            }
-            return new DecodeResult(sky, block, warnings);
+            if (terrainSections <= 0 || terrainSections > MAX_SECTIONS - 2)
+                throw new IllegalArgumentException("invalid terrain height");
+            int count = terrainSections + 2;
+            BitSet skyMask = mask(cursor, count);
+            BitSet blockMask = mask(cursor, count);
+            // Known-empty layers have no arrays in either the packet or the saved terrain.
+            if (skyMask.intersects(mask(cursor, count)) || blockMask.intersects(mask(cursor, count)))
+                throw new IllegalArgumentException("conflicting light masks");
+            var sky = updates(cursor, minLightSectionY, skyMask);
+            var block = updates(cursor, minLightSectionY, blockMask);
+            if (cursor.hasRemaining())
+                throw new IllegalArgumentException("trailing light bytes");
+            return new DecodeResult(sky, block);
         } catch (RuntimeException ex) {
-            warnings.add("light decode failed at byte " + cursor.offset() + ": " + ex.getMessage());
-            return new DecodeResult(Map.of(), Map.of(), warnings);
+            throw new ParseException(
+                    "light decode failed at byte " + cursor.offset() + ": " + ex.getMessage(), ex);
         }
     }
 
-    private Map<Integer, byte[]> attach(int minLightSectionY, List<Integer> mask, List<byte[]> updates) {
-        Map<Integer, byte[]> out = new LinkedHashMap<>();
-        int count = Math.min(mask.size(), updates.size());
-        for (int i = 0; i < count; i++) {
-            byte[] data = updates.get(i);
-            if (data.length == 2048) {
-                out.put(minLightSectionY + mask.get(i), data);
-            }
-        }
-        return out;
-    }
-
-    private long[] readLongArray(ByteCursor cursor) {
+    private static BitSet mask(ByteCursor cursor, int count) {
         int size = cursor.readVarInt();
-        long[] values = new long[size];
-        for (int i = 0; i < size; i++) {
-            values[i] = cursor.readLong();
-        }
-        return values;
+        if (size < 0 || size > Math.ceilDiv(count, Long.SIZE))
+            throw new IllegalArgumentException("invalid light mask size " + size);
+        long[] words = new long[size];
+        for (int i = 0; i < size; i++) words[i] = cursor.readLong();
+        BitSet mask = BitSet.valueOf(words);
+        if (mask.length() > count)
+            throw new IllegalArgumentException("light mask out of range");
+        return mask;
     }
 
-    private List<byte[]> readByteArrayList(ByteCursor cursor) {
-        int size = cursor.readVarInt();
-        List<byte[]> values = new ArrayList<>(size);
-        for (int i = 0; i < size; i++) {
-            values.add(cursor.readBytes(cursor.readVarInt()));
+    private static Map<Integer, byte[]> updates(ByteCursor cursor, int base, BitSet mask) {
+        if (cursor.readVarInt() != mask.cardinality())
+            throw new IllegalArgumentException("light array count differs from mask");
+        var updates = new LinkedHashMap<Integer, byte[]>();
+        for (int bit = mask.nextSetBit(0); bit >= 0; bit = mask.nextSetBit(bit + 1)) {
+            if (cursor.readVarInt() != LIGHT_BYTES)
+                throw new IllegalArgumentException("invalid light array size");
+            updates.put(base + bit, cursor.readBytes(LIGHT_BYTES));
         }
-        return values;
+        return updates;
     }
 
-    private List<Integer> setBits(long[] values) {
-        List<Integer> out = new ArrayList<>();
-        for (int wordIndex = 0; wordIndex < values.length; wordIndex++) {
-            long word = values[wordIndex];
-            for (int bit = 0; bit < 64; bit++) {
-                if (((word >>> bit) & 1L) != 0) {
-                    out.add(wordIndex * 64 + bit);
-                }
-            }
-        }
-        return out;
-    }
-
-    record DecodeResult(Map<Integer, byte[]> sky, Map<Integer, byte[]> block, List<String> warnings) {}
+    record DecodeResult(Map<Integer, byte[]> sky, Map<Integer, byte[]> block) {}
 }

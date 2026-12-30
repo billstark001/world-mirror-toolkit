@@ -59,7 +59,8 @@ final class MirrorImportIndex {
             this.connection = connection;
         }
 
-        static Snapshot open(Path source, boolean saveLocked) throws IOException, SQLException {
+        static Snapshot open(Path source, boolean saveLocked, Path... inputs)
+                throws IOException, SQLException {
             if (source == null)
                 return new Snapshot(null, null);
             requireIndexFiles(source);
@@ -71,10 +72,16 @@ final class MirrorImportIndex {
             }
             if (saveLocked)
                 return new Snapshot(null, openReadOnly(source));
-            Path target = Files.createTempDirectory("toolkit-index-").resolve(source.getFileName());
+            Path temp = dev.worldmirror.toolkit.core.IsolatedOutput.temporaryDirectory(inputs);
+            Path target = Files.createTempDirectory(temp, "toolkit-index-").resolve(source.getFileName());
             try {
                 for (String suffix : before.keySet()) {
-                    Files.copy(sidecar(source, suffix), sidecar(target, suffix), LinkOption.NOFOLLOW_LINKS);
+                    var input = sidecar(source, suffix);
+                    var copy = sidecar(target, suffix);
+                    Files.copy(input, copy, LinkOption.NOFOLLOW_LINKS);
+                    ImportSavePaths.requirePlainFile(copy);
+                    if (Files.mismatch(input, copy) != -1)
+                        throw new IOException("index changed while copying: " + input);
                 }
                 if (!before.equals(files(source)))
                     throw new IOException("index changed while copying: " + source);

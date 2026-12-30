@@ -41,6 +41,10 @@ final class ChunkCaptureEvidence {
         var update = decision.update();
         var receipt = new CaptureReceipt(
                 scope(decision), update.updateSource(), update.captureTime(), null, input(update), null);
+        return seal(prepared, receipt);
+    }
+
+    static NbtValue.CompoundValue seal(NbtValue.CompoundValue prepared, CaptureReceipt receipt) {
         Map<String, Object> sealed = CaptureReceipt.write(prepared.portableFields(), receipt);
         var fields = new LinkedHashMap<>(prepared.values());
         var attachments = fields.get(MirrorFormat.ATTACHMENTS);

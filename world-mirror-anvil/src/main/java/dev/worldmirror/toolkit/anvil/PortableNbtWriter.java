@@ -4,23 +4,16 @@ import dev.worldmirror.toolkit.core.ParseException;
 import java.io.ByteArrayOutputStream;
 import java.io.DataOutputStream;
 import java.io.IOException;
-import java.nio.charset.StandardCharsets;
 import java.util.Map;
 
-/**
- * Fallback NBT binary writer for the toolkit's minimal AST.
- *
- * <p>The production dependency is the ens-gijs/Querz fork; this writer exists as an isolation and
- * testing layer, and as a safe fallback if the external MCA API changes. It only writes the tag
- * types used by the analysis exporter.</p>
- */
+/** Writes the named compound root and modified UTF-8 strings required by native Java Edition saves. */
 public final class PortableNbtWriter {
-    public byte[] writeUnnamedRoot(NbtValue.CompoundValue root) {
+    public byte[] writeDiskRoot(NbtValue.CompoundValue root) {
         try {
             ByteArrayOutputStream baos = new ByteArrayOutputStream();
             DataOutputStream out = new DataOutputStream(baos);
             out.writeByte(NbtTagId.COMPOUND.id());
-            writeStringPayload(out, "");
+            out.writeUTF("");
             writePayload(out, root);
             out.flush();
             return baos.toByteArray();
@@ -31,7 +24,7 @@ public final class PortableNbtWriter {
 
     private void writeNamed(DataOutputStream out, String name, NbtValue value) throws IOException {
         out.writeByte(value.tagId().id());
-        writeStringPayload(out, name);
+        out.writeUTF(name);
         writePayload(out, value);
     }
 
@@ -43,7 +36,7 @@ public final class PortableNbtWriter {
             case NbtValue.LongValue v -> out.writeLong(v.value());
             case NbtValue.FloatValue v -> out.writeFloat(v.value());
             case NbtValue.DoubleValue v -> out.writeDouble(v.value());
-            case NbtValue.StringValue v -> writeStringPayload(out, v.value());
+            case NbtValue.StringValue v -> out.writeUTF(v.value());
             case NbtValue.ByteArrayValue v -> {
                 out.writeInt(v.value().length);
                 out.write(v.value());
@@ -78,14 +71,5 @@ public final class PortableNbtWriter {
                 out.writeByte(NbtTagId.END.id());
             }
         }
-    }
-
-    private void writeStringPayload(DataOutputStream out, String value) throws IOException {
-        byte[] raw = value.getBytes(StandardCharsets.UTF_8);
-        if (raw.length > 65535) {
-            throw new ParseException("NBT string too long: " + raw.length + " bytes");
-        }
-        out.writeShort(raw.length);
-        out.write(raw);
     }
 }

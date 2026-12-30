@@ -4,7 +4,6 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.SerializationFeature;
 import dev.worldmirror.toolkit.anvil.AnalysisWorldExporter;
 import dev.worldmirror.toolkit.anvil.ChunkImporter;
-import dev.worldmirror.toolkit.anvil.QuerzNbtBridge;
 import dev.worldmirror.toolkit.anvil.RegistryMappings;
 import dev.worldmirror.toolkit.core.DimensionKey;
 import dev.worldmirror.toolkit.core.WorldLayout;
@@ -26,10 +25,10 @@ import picocli.CommandLine.Option;
 
 /** Main CLI entry point. */
 @Command(name = "world-mirror-toolkit", mixinStandardHelpOptions = true,
-        version = "world-mirror-toolkit 0.1.3",
-        description = "ReplayMod-to-Anvil toolkit for offline world mirroring.",
+        version = "world-mirror-toolkit 0.1.4",
+        description = "Offline replay import, Nether recovery and distant terrain diagnostics.",
         subcommands = {WorldMirrorCli.IndexCommand.class, WorldMirrorCli.ExportAnalysisCommand.class,
-                WorldMirrorCli.ImportChunksCommand.class,
+                WorldMirrorCli.ImportChunksCommand.class, RepairReplayCommand.class, DhCommand.class,
                 WorldMirrorCli.GenerateRegistryMappingsCommand.class,
                 WorldMirrorCli.GenerateSchemaCommand.class, WorldMirrorCli.SchemasCommand.class,
                 WorldMirrorCli.SelfTestCommand.class})
@@ -341,12 +340,18 @@ public final class WorldMirrorCli implements Callable<Integer> {
     static final class SelfTestCommand implements Callable<Integer> {
         @Override
         public Integer call() throws Exception {
-            QuerzNbtBridge bridge = new QuerzNbtBridge();
-            ObjectMapper mapper = new ObjectMapper().enable(SerializationFeature.INDENT_OUTPUT);
+            var schemas = SchemaRepository.loadBundled().list();
+            for (var schema : schemas) {
+                var mappings = RegistryMappings.loadBundled(schema.minecraftVersion());
+                mappings.requireUsable();
+                if (schema.dataVersion() != mappings.dataVersion())
+                    throw new IllegalStateException(
+                            "Bundled registry mismatch for " + schema.minecraftVersion());
+            }
+            var mapper = new ObjectMapper().enable(SerializationFeature.INDENT_OUTPUT);
             System.out.println(mapper.writeValueAsString(
-                    Map.of("bundled_schema_count", SchemaRepository.loadBundled().list().size(),
-                            "querz_nbt_detected", bridge.isAvailable(), "querz_nbt_api",
-                            bridge.detectedApi().orElse("not found; portable fallback writer active"))));
+                    Map.of("bundled_schema_count", schemas.size(), "validated_registries",
+                            schemas.stream().map(ProtocolSchema::minecraftVersion).toList())));
             return 0;
         }
     }

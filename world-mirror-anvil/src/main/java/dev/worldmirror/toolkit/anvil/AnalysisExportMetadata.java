@@ -18,7 +18,11 @@ public record AnalysisExportMetadata(String format, int metadataSchema, String m
         Map<String, Integer> chunksByDimension) {
     public static final String FILE_NAME = "worldmirror_toolkit_export.json";
     private static final String FORMAT = "world-mirror-toolkit.analysis";
-    private static final ObjectMapper JSON = new ObjectMapper().enable(SerializationFeature.INDENT_OUTPUT);
+    private static final ObjectMapper JSON =
+            new ObjectMapper()
+                    .enable(com.fasterxml.jackson.core.JsonParser.Feature.STRICT_DUPLICATE_DETECTION)
+                    .enable(com.fasterxml.jackson.databind.DeserializationFeature.FAIL_ON_TRAILING_TOKENS)
+                    .enable(SerializationFeature.INDENT_OUTPUT);
 
     public AnalysisExportMetadata {
         replayFiles = List.copyOf(replayFiles);
@@ -64,9 +68,9 @@ public record AnalysisExportMetadata(String format, int metadataSchema, String m
         data.put("WasModded", NbtValue.byteValue(true));
         data.put("initialized", NbtValue.byteValue(false));
         Map<String, NbtValue> root = Map.of("Data", NbtValue.compound(data));
-        byte[] nbt = new PortableNbtWriter().writeUnnamedRoot(NbtValue.compound(root));
-        try (GZIPOutputStream compressed =
-                        new GZIPOutputStream(Files.newOutputStream(worldRoot.resolve("level.dat")))) {
+        byte[] nbt = new PortableNbtWriter().writeDiskRoot(NbtValue.compound(root));
+        try (var raw = Files.newOutputStream(worldRoot.resolve("level.dat"));
+                var compressed = new GZIPOutputStream(raw)) {
             compressed.write(nbt);
         }
     }

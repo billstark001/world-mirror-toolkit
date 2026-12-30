@@ -105,13 +105,13 @@ final class RegionFileStore {
         }
     }
 
-    Slot withChunk(Slot original, NbtValue.CompoundValue chunk) throws IOException {
+    Slot encode(int timestampSeconds, NbtValue.CompoundValue chunk) throws IOException {
         var bytes = new ByteArrayOutputStream();
         bytes.write(2); // zlib
         try (var compressed = new DeflaterOutputStream(bytes)) {
-            compressed.write(new PortableNbtWriter().writeUnnamedRoot(chunk));
+            compressed.write(new PortableNbtWriter().writeDiskRoot(chunk));
         }
-        return new Slot(bytes.toByteArray(), original.timestampSeconds());
+        return new Slot(bytes.toByteArray(), timestampSeconds);
     }
 
     void write(Path path, Map<Integer, Slot> slots) throws IOException {

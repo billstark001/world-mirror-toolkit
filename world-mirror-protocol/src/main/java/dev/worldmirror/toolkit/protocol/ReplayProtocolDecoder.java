@@ -38,10 +38,6 @@ public final class ReplayProtocolDecoder {
                 });
     }
 
-    public Optional<DimensionKey> tryDecodeDimensionSwitch(ReplayEvent event) {
-        return tryDecodeWorldSwitch(event).map(SpawnInfo::dimension);
-    }
-
     public Optional<SpawnInfo> tryDecodeWorldSwitch(ReplayEvent event) {
         return classifier.classify(event.payload(), state)
                 .filter(c

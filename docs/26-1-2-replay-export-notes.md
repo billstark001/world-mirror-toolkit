@@ -14,10 +14,7 @@ The Java exporter can produce dimension-separated Anvil region files from the sa
 - `minecraft:overworld`: `4983` chunks in `16` region files
 - `minecraft:the_nether`: `3356` chunks in `7` region files
 
-The expected save layout is:
-
-- Overworld: `<out>/region/*.mca`
-- Nether: `<out>/DIM-1/region/*.mca`
+For a single world, the default 26.1.2 layout uses `<out>/dimensions/minecraft/overworld/region/*.mca` and `<out>/dimensions/minecraft/the_nether/region/*.mca`. The earlier `region` and `DIM-1/region` paths require `--layout legacy`.
 
 If overworld and nether chunks appear mixed in-game, check dimension tracking before investigating palette conversion. In 26.1.2 the useful dimension packets are `ClientboundLoginPacket` and `ClientboundRespawnPacket`.
 
@@ -84,7 +81,7 @@ For obfuscated jars, the recommended implementation path is:
 3. Remap the official client jar with a tool such as TinyRemapper or SpecialSource.
 4. Run the existing registry dumper against the remapped jar.
 
-Avoid maintaining static checked-in registry tables. They are easy to desynchronize from the jar and make palette bugs look like NBT writer bugs.
+Regenerate the bundled block-state and block-entity mappings from the exact game version. Validate each mapping with `selftest`. Only the recording can establish the dynamic biome registry.
 
 ## Packet Schema Work
 
@@ -143,7 +140,7 @@ For chunks intended to be readable by Minecraft and external tools:
 - `structures` should contain empty `starts` and `References` compounds if no structure data is available.
 - Keep raw replay bytes under `ReplayRecovered` for auditability.
 
-The Java exporter currently does not generate entities, POI regions, `level.dat`, or heightmaps. It reconstructs biome palettes from the replay registry.
+The exporter creates a minimal versioned `level.dat` and an analysis manifest. It preserves biome grids and available light in pure-air sections of accepted columns. Entities, POI regions and heightmaps remain outside this export.
 
 ## Memory and Progress
 
@@ -189,7 +186,7 @@ $rows = foreach ($f in $files) {
     if (($bytes[$i] -bor $bytes[$i+1] -bor $bytes[$i+2] -bor $bytes[$i+3]) -ne 0) { $count++ }
   }
   [pscustomobject]@{
-    Dimension = if ($f.FullName -like '*\DIM-1\*') { 'minecraft:the_nether' } else { 'minecraft:overworld' }
+    Dimension = if ($f.FullName -match '[\\/](the_nether|DIM-1)[\\/]') { 'minecraft:the_nether' } else { 'minecraft:overworld' }
     File = $f.Name
     Chunks = $count
   }

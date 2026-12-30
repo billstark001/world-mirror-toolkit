@@ -3,6 +3,7 @@ package dev.worldmirror.toolkit.anvil;
 import com.fasterxml.jackson.core.JsonParser;
 import com.fasterxml.jackson.databind.DeserializationFeature;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import io.github.billstark001.worldmirror.format.MirrorFormat;
 import io.github.billstark001.worldmirror.format.WorldLineage;
@@ -12,7 +13,6 @@ import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
-import java.util.UUID;
 
 /** Validates the graph-backed destination identity and advances its capture-time floor. */
 record MirrorImportMetadata(ObjectNode document, Identity identity, long lastSyncTime) {
@@ -66,8 +66,47 @@ record MirrorImportMetadata(ObjectNode document, Identity identity, long lastSyn
                 && "SNAPSHOT".equals(role) && validParent;
         if (!mirror && !snapshot)
             throw new IOException("invalid mirror graph identity: " + file);
+        requireGeneration(value.path("generation"), file);
         return new MirrorImportMetadata(
                 value, new Identity(sourceId, nodeId, parent, kind, role), sync.longValue());
+    }
+
+    private static void requireGeneration(JsonNode generation, Path file) throws IOException {
+        try {
+            int revision = number(generation, "revision");
+            if (revision != MirrorFormat.WORLDGEN_SCHEMA)
+                throw new IllegalArgumentException("Unsupported generation revision " + revision);
+            var epoch = optionalText(generation, "seedEpoch");
+            var blend = generation.path("blendTerrain");
+            if (!blend.isMissingNode() && !blend.isBoolean())
+                throw new IllegalArgumentException("Invalid blendTerrain");
+            int version = number(generation, "dataVersion");
+            if (version > AnvilVersion.MC_26_4_1.dataVersion)
+                throw new IllegalArgumentException("Newer generation DataVersion " + version);
+            MirrorFormat.validateGeneration(generation.path("mode").textValue(), revision,
+                    number(generation, "assetRevision"), version, number(generation, "cleanupRevision"),
+                    optionalText(generation, "preset"), optionalText(generation, "settingsDigest"),
+                    epoch == null ? null : MirrorFormat.parseSeedEpoch(epoch), blend.booleanValue());
+        } catch (IllegalArgumentException invalid) {
+            throw new IOException(
+                    "Invalid mirror generation in " + file + ": " + invalid.getMessage(), invalid);
+        }
+    }
+
+    private static int number(JsonNode generation, String key) {
+        var value = generation.path(key);
+        if (!value.isIntegralNumber() || !value.canConvertToInt())
+            throw new IllegalArgumentException("Invalid " + key);
+        return value.intValue();
+    }
+
+    private static String optionalText(JsonNode generation, String key) {
+        var value = generation.path(key);
+        if (value.isNull() || value.isMissingNode())
+            return null;
+        if (!value.isTextual())
+            throw new IllegalArgumentException("Invalid " + key);
+        return value.textValue();
     }
 
     private static String textField(ObjectNode document, String name) {
@@ -80,21 +119,10 @@ record MirrorImportMetadata(ObjectNode document, Identity identity, long lastSyn
         return "SEEDED".equals(document.path("generation").path("mode").textValue());
     }
 
-    String blendEpoch(Path metadata) throws IOException {
+    String blendEpoch() {
         var generation = document.path("generation");
-        if (!seeded() || !generation.path("blendTerrain").booleanValue())
-            return null;
-        return validateEpoch(generation.path("seedEpoch").textValue(), metadata);
-    }
-
-    private static String validateEpoch(String epoch, Path metadata) throws IOException {
-        try {
-            if (epoch != null && UUID.fromString(epoch).toString().equals(epoch))
-                return epoch;
-        } catch (IllegalArgumentException malformed) {
-            // A blend marker must carry the target save's canonical seed epoch.
-        }
-        throw new IOException("invalid seed blending epoch in " + metadata);
+        return generation.path("blendTerrain").booleanValue() ? generation.path("seedEpoch").textValue()
+                                                              : null;
     }
 
     static void advanceLastSync(Path metadataPath, Identity expected, long newestImported)

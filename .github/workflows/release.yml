@@ -57,20 +57,22 @@ jobs:
         with:
           gradle-version: '8.13'
 
-      - name: Test and package the CLI
+      - name: Test and package the CLI and GUI
         shell: bash
         env:
           VERSION: ${{ steps.metadata.outputs.version }}
         run: |
           set -euo pipefail
-          gradle --no-daemon check :world-mirror-cli:distZip
+          gradle --no-daemon check :world-mirror-cli:distZip :world-mirror-gui:distZip
           archive="world-mirror-cli-$VERSION.zip"
           cp "world-mirror-cli/build/distributions/$archive" build/release/
           unzip -q "build/release/$archive" -d "$RUNNER_TEMP/toolkit-release"
           cli="$RUNNER_TEMP/toolkit-release/world-mirror-cli-$VERSION/bin/world-mirror-cli"
           test "$("$cli" --version)" = "world-mirror-toolkit $VERSION"
           "$cli" selftest
-          (cd build/release && sha256sum "$archive" > "$archive.sha256")
+          gui="world-mirror-gui-$VERSION.zip"
+          cp "world-mirror-gui/build/distributions/$gui" build/release/
+          (cd build/release && sha256sum "$archive" > "$archive.sha256" && sha256sum "$gui" > "$gui.sha256")
 
       - name: Upload release bundle
         uses: actions/upload-artifact@v4

@@ -1,6 +1,10 @@
 # world-mirror-toolkit
 
-Java 21 toolkit for recovering Minecraft chunks from ReplayMod recordings into analysis-mode Anvil region files. It reads zipped `.mcpr` files, unpacked ReplayMod directories, or raw `recording.tmcpr` streams with adjacent `metaData.json`.
+Version **0.1.4** · Java 21 · Offline tools for Minecraft worlds
+
+Use `export-analysis` and `import-chunks` for new recordings. Use [Nether replay recovery](docs/replay-repair.md) or [Distant Horizons diagnostics](docs/dh.md) for an existing save. Close Minecraft and preserve the original world before opening it again. A native save can discard the embedded packets needed for recovery.
+
+The replay reader accepts zipped `.mcpr` files, unpacked ReplayMod directories, or raw `recording.tmcpr` streams with adjacent `metaData.json`.
 
 The exporter selects the Minecraft schema from replay metadata, validates the numeric protocol and DataVersion, decodes configuration and play packets in their own states, and writes version-matched block states, replay registry biomes, light, block entities, and dimension-separated region files. The original chunk and light bytes remain in `ReplayRecovered` for auditing.
 
@@ -10,7 +14,15 @@ See [the compatibility matrix](docs/compatibility.md) for verified versions and 
 
 With Java 21 installed, download the CLI ZIP from [GitHub Releases](https://github.com/billstark001/world-mirror-toolkit/releases), extract it, and run `bin/world-mirror-cli` on Linux or macOS or `bin\world-mirror-cli.bat` on Windows.
 
-To build from source with the published Format dependency:
+The GUI distribution provides the same recovery preview and distant terrain tools through `bin/world-mirror-gui` or `bin\world-mirror-gui.bat`. Both recovery workflows write only to new, isolated directories. The CLI also supports ordinary analysis export and in-place chunk import.
+
+For local development before publishing Format 0.2.1, check out the mod repository alongside Toolkit and run the following command.
+
+```powershell
+gradle --include-build ../world-mirror/world-mirror-format check :world-mirror-cli:installDist :world-mirror-gui:installDist
+```
+
+With the published Format dependency, build and use the CLI as follows.
 
 ```powershell
 gradle :world-mirror-cli:installDist
@@ -24,7 +36,7 @@ gradle :world-mirror-cli:installDist
 
 `-i` accepts one or more replay paths or a directory of `.mcpr` files. The exporter matches full chunks across recordings by server identity, login hashed seed, dimension, and coordinates, retaining the latest captured chunk. `--world longest` exports only the world with the longest accumulated play time. The default `--world all` writes one subdirectory per world when there is more than one. A fresh, empty output directory is required.
 
-The layout follows the Minecraft version: 1.21.11 and earlier use `region`, `DIM-1`, and `DIM1`; 26.1 and later use `dimensions/minecraft/{overworld,the_nether,the_end}`. Use `--layout legacy|namespaced` to override it. Each exported world has `level.dat` with the standard DataVersion and Version fields, plus `worldmirror_toolkit_export.json` with source, world identity, layout, capture times, and replay provenance. The minimal `level.dat` is for version detection during import; the export is still an analysis save.
+Supported exports default to `dimensions/minecraft/{overworld,the_nether,the_end}`. The legacy layout uses `region`, `DIM-1` and `DIM1`. Use `--layout legacy|namespaced` to override it. Each exported world has `level.dat` with the standard DataVersion and Version fields, plus `worldmirror_toolkit_export.json` with source, world identity, layout, capture times, and replay provenance. The minimal `level.dat` is for version detection during import; the export is still an analysis save.
 
 `import-chunks` reads one exported world root and an existing destination save. Its modes are deliberately separate:
 
@@ -45,7 +57,7 @@ Toolkit keeps World Mirror's older on-disk readers in `io.github.billstark001.wo
 
 An all-air seed chunk in a mirror still needs valid, unmodified generation evidence before either policy can replace it. Entity or POI slots protect the terrain, and timestamp imports respect newer and higher-priority indexed updates to seed terrain.
 
-The command prints a plan before writing. When source and destination Minecraft versions differ, it asks `y/N`. Use `--yes` to accept the mismatch. `--dry-run` only prints the plan. A real import takes the save's `session.lock`, rechecks the plan, and backs up affected region files, mirror metadata, and SQLite before writing. Keep Minecraft closed during import. Each region is reopened and the imported NBT is verified before SQLite is updated. Current capture receipts use schema 2 and bind the mirror, dimension, coordinates, source observation and installed payload. The normalized input digest is computed before biome conversion or blending; the installed payload has its own proof. After an interrupted import, `verify_only` counts entries whose receipt and installed content can finish recording their index or metadata without rewriting MCA. A changed destination or index requires a fresh preview. `index` writes a JSONL packet-event index. The `schemas` and `selftest` commands report bundled support.
+The command prints a plan before writing. Import and recovery recognize saves from 26.1.2, 26.2, 26.3, 26.4 and 26.4.1. They refuse downgrades, unknown version pairs and unsupported generation metadata. When importing an older export into a newer save, `--yes` confirms the version difference. The chunk retains its original DataVersion for Minecraft to upgrade. Check this on a separate copy before opening the destination. A confirmation never translates network packets or fabricates higher-resolution samples. `--dry-run` only prints the plan. A real import takes the save's `session.lock`, rechecks the plan, and backs up affected region files, mirror metadata, and SQLite before writing. Keep Minecraft closed during import. Each region is reopened and the imported NBT is verified before SQLite is updated. Current capture receipts use schema 2 and bind the mirror, dimension, coordinates, source observation and installed payload. The normalized input digest is computed before biome conversion or blending; the installed payload has its own proof. After an interrupted import, `verify_only` counts entries whose receipt and installed content can finish recording their index or metadata without rewriting MCA. A changed destination or index requires a fresh preview. `index` writes a JSONL packet-event index. The `schemas` and `selftest` commands report bundled support.
 
 Use `--no-backup` when a backup already exists. The importer keeps a temporary rollback file only for the region it is updating and removes it when that region finishes.
 
@@ -53,19 +65,26 @@ Mirror index writes use SQLite's `DELETE` journal mode and `FULL` synchronizatio
 
 Capture times are ordered only for the same verified logical origin and input writer. Replay and online capture clocks are not interchangeable. Matching input content also does not prove that the prepared destination is unchanged: an untouched, verified Replay publication still goes through the current biome and blending rules when a newer observation is imported.
 
+## Module boundaries
+
+Toolkit owns third-party data formats, including ReplayMod packet streams and Distant Horizons cache records. The mod owns native world creation, seed operations and legacy mirror upgrades. Both hosts depend on Format for portable palette transforms, ownership evidence, metadata and index contracts. Neither application loads the other. Keep game-version and protocol adapters in the host that consumes them. CLI and GUI share services and never implement competing repair policies.
+
+Use one current internal API per operation. Preserve only documented released file encodings and supported game variants. Reject unknown formats explicitly. The `legacy` package owns recognition and conversion of historical encodings. Keep the imported observation time, installed payload proof and upstream input baseline separate.
+
 ## Modules
 
 | Module | Role |
 | --- | --- |
-| `world-mirror-core` | Binary primitives and shared World Mirror path adapter |
+| `world-mirror-core` | Binary primitives, save paths and isolated output validation |
 | `world-mirror-schema` | Versioned packet schemas and mapping generator |
 | `world-mirror-replay` | ReplayMod input and metadata |
-| `world-mirror-protocol` | Stateful packet and chunk decoding |
-| `world-mirror-anvil` | Analysis chunks and region writer |
+| `world-mirror-protocol` | Protocol framing, state, dimension context and chunk packet extraction |
+| `world-mirror-anvil` | Typed disk NBT, versioned section codecs, analysis exports, import planning and historical replay recovery |
+| `world-mirror-dh` | Optional offline FullData inspection, comparison and isolated instance preparation |
 | `world-mirror-cli` | Command line interface |
-| `world-mirror-gui` | Placeholder UI |
+| `world-mirror-gui` | Desktop replay recovery and DH workflows |
 
-The toolkit uses `world-mirror-format:0.2.0` for metadata paths, SQLite, update assessments, capture receipts and region verification. During development, add `--include-build ../world-mirror/world-mirror-format` to the Gradle command. Gradle can resolve published Format releases through Ivy.
+The toolkit uses `world-mirror-format:0.2.1` for metadata paths, SQLite, update assessments, capture receipts and region verification. During development, add `--include-build ../world-mirror/world-mirror-format` to the Gradle command. Gradle can resolve published Format releases through Ivy.
 
 ## Contributing
 
@@ -75,4 +94,4 @@ The import command uses `ChunkImporter` to create and execute previews. `ChunkIm
 
 ## Scope
 
-The output is an analysis save, not a fully playable world. It does not reconstruct incremental block updates, entities, POI, or heightmaps. The latest full chunk packet is retained per source, world identity, dimension, and coordinate. A hashed seed can collide across unrelated worlds on the same server, so inspect the export manifest when provenance is uncertain. See [roadmap](docs/roadmap.md) and [schema format](docs/schema.md).
+The `export-analysis` output is an analysis save for inspection and import. It does not reconstruct incremental block updates, entities, POI, or heightmaps. The latest full chunk packet is retained per source, world identity, dimension, and coordinate. A hashed seed can collide across unrelated worlds on the same server, so inspect the export manifest when provenance is uncertain. See [roadmap](docs/roadmap.md) and [schema format](docs/schema.md).

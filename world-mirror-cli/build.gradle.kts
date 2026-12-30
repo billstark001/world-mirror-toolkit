@@ -6,6 +6,7 @@ dependencies {
     implementation(project(":world-mirror-replay"))
     implementation(project(":world-mirror-protocol"))
     implementation(project(":world-mirror-anvil"))
+    implementation(project(":world-mirror-dh"))
     implementation(libs.picocli)
     annotationProcessor(libs.picocliCodegen)
     implementation(libs.jacksonDatabind)
@@ -21,6 +22,7 @@ distributions.main {
         from(rootProject.file("LICENSE"))
         from(rootProject.file("README.md"))
         from(rootProject.file("CHANGELOG.md"))
+        from(rootProject.file("docs")) { into("docs") }
     }
 }
 

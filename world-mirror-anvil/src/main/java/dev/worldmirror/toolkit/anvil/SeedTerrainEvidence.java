@@ -22,7 +22,7 @@ final class SeedTerrainEvidence {
     }
 
     static boolean canBlendReplay(NbtValue.CompoundValue chunk) {
-        var status = chunk.values().get("Status");
+        var status = AnvilBiomes.status(chunk.values());
         var metadata = chunk.values().get(MirrorFormat.ATTACHMENTS);
         return (NbtValue.stringValue("full").equals(status)
                        || NbtValue.stringValue("minecraft:full").equals(status))
@@ -42,7 +42,7 @@ final class SeedTerrainEvidence {
             NbtValue.CompoundValue chunk, ChunkImportPlanner.Decision decision) {
         var fields = captureFields(chunk);
         if (decision.seeded())
-            SeededBiomePalette.remap(fields, decision.update().dimension());
+            AnvilBiomes.remap(fields, decision.update().dimension());
         String blendEpoch = decision.blendEpoch();
         if (blendEpoch != null) {
             var values = attachments(fields);
@@ -84,7 +84,7 @@ final class SeedTerrainEvidence {
             NbtValue.CompoundValue chunk, NbtValue.CompoundValue expected, String seededDimension) {
         var expectedFields = captureFields(expected);
         if (seededDimension != null)
-            SeededBiomePalette.remap(expectedFields, seededDimension);
+            AnvilBiomes.remap(expectedFields, seededDimension);
         return ChunkDigests.payloadDigest(NbtValue.compound(captureFields(chunk)).portableFields())
                 .equals(ChunkDigests.payloadDigest(NbtValue.compound(expectedFields).portableFields()));
     }
@@ -115,7 +115,7 @@ final class SeedTerrainEvidence {
                 if (chunk.values().containsKey(field))
                     terrain.put(field, chunk.values().get(field).portable());
             }
-            return SeedTerrainDigest.digest(terrain).equals(baseline.value());
+            return SeedTerrainDigest.verifies(terrain, baseline.value());
         } catch (IllegalArgumentException malformed) {
             return false;
         }

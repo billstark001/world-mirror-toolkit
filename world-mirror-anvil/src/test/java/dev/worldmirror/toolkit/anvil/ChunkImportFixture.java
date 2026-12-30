@@ -56,6 +56,22 @@ abstract class ChunkImportFixture {
                 """.formatted(nodeId, parentId, indexSource));
     }
 
+    static void setSeededGeneration(Path metadata, String epoch, boolean blend) throws IOException {
+        var json = new com.fasterxml.jackson.databind.ObjectMapper();
+        var document = (com.fasterxml.jackson.databind.node.ObjectNode) json.readTree(metadata.toFile());
+        document.putObject("generation")
+                .put("mode", "SEEDED")
+                .put("revision", 1)
+                .put("assetRevision", 0)
+                .put("dataVersion", 4903)
+                .put("cleanupRevision", 3)
+                .put("preset", "minecraft:normal")
+                .put("settingsDigest", "0".repeat(64))
+                .put("seedEpoch", epoch)
+                .put("blendTerrain", blend);
+        json.writeValue(metadata.toFile(), document);
+    }
+
     static Connection openIndex(Path destination) throws IOException, SQLException {
         Path database = destination.resolve("data/world_mirror.sqlite");
         Files.createDirectories(database.getParent());
@@ -136,9 +152,15 @@ abstract class ChunkImportFixture {
         NbtValue.CompoundValue section = NbtValue.compound(
                 Map.of("Y", NbtValue.byteValue(0), "block_states", states, "biomes", biomes));
         return NbtValue.compound(Map.of("DataVersion", NbtValue.intValue(4903), "xPos", NbtValue.intValue(x),
-                "zPos", NbtValue.intValue(0), "sections", NbtValue.list(NbtTagId.COMPOUND, List.of(section)),
-                "block_entities", NbtValue.list(NbtTagId.COMPOUND, List.of()), "ReplayRecovered",
-                NbtValue.compound(Map.of("CaptureTimestampMillis", NbtValue.longValue(capture)))));
+                "yPos", NbtValue.intValue(0), "zPos", NbtValue.intValue(0), "Status",
+                NbtValue.stringValue("minecraft:full"), "sections",
+                NbtValue.list(NbtTagId.COMPOUND, List.of(section)), "block_entities",
+                NbtValue.list(NbtTagId.COMPOUND, List.of()), "ReplayRecovered",
+                NbtValue.compound(Map.of("CaptureTimestampMillis", NbtValue.longValue(capture), "Format",
+                        NbtValue.stringValue(AnalysisChunkBuilder.REPLAY_FORMAT), "RawLevelChunkData",
+                        NbtValue.byteArray(new byte[] {
+                                0, 0, 0, 0, 0, (byte) (block.equals("minecraft:air") ? 0 : 1), 0, 0}),
+                        "RawLightData", NbtValue.byteArray(new byte[6])))));
     }
 
     String blockName(NbtValue.CompoundValue chunk) {

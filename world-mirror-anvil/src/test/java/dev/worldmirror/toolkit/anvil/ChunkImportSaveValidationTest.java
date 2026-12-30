@@ -152,7 +152,7 @@ class ChunkImportSaveValidationTest extends ChunkImportFixture {
         var options = mirrorOptions(source, destination);
         assertTrue(assertThrows(IOException.class, () -> importer.plan(options))
                         .getMessage()
-                        .contains("same region directory"));
+                        .contains("unsafe analysis dimension"));
 
         source();
         Files.move(region(source), region(source).resolveSibling("r.00.0.mca"));

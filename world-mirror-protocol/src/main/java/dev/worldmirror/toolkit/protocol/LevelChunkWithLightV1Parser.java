@@ -27,7 +27,11 @@ public final class LevelChunkWithLightV1Parser {
         cursor.skip(chunkDataLength);
         int chunkDataEnd = cursor.offset();
         int blockEntityCount = cursor.readVarInt();
-        List<DecodedChunkPacket.BlockEntity> blockEntities = new ArrayList<>(blockEntityCount);
+        // Packed XZ, short Y, type VarInt and at least the root tag ID.
+        if (blockEntityCount < 0 || blockEntityCount > cursor.remaining() / 5)
+            throw new ParseException("invalid block entity count " + blockEntityCount);
+        List<DecodedChunkPacket.BlockEntity> blockEntities =
+                new ArrayList<>(Math.min(blockEntityCount, 1024));
         for (int i = 0; i < blockEntityCount; i++) {
             int packedXZ = cursor.readUnsignedByte();
             int y = cursor.readShort();
@@ -49,10 +53,14 @@ public final class LevelChunkWithLightV1Parser {
 
     private void skipHeightmaps(ByteCursor cursor) {
         int heightmapCount = cursor.readVarInt();
+        if (heightmapCount < 0 || heightmapCount > cursor.remaining() / 2)
+            throw new ParseException("invalid heightmap count");
         for (int i = 0; i < heightmapCount; i++) {
             cursor.readVarInt(); // heightmap key id or registry/string surrogate depending on version
             int longArrayLength = cursor.readVarInt();
-            cursor.skip(longArrayLength * 8);
+            if (longArrayLength < 0 || longArrayLength > cursor.remaining() / Long.BYTES)
+                throw new ParseException("invalid heightmap length");
+            cursor.skip(longArrayLength * Long.BYTES);
         }
     }
 }

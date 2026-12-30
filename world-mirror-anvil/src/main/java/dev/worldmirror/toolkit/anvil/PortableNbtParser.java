@@ -4,13 +4,16 @@ import dev.worldmirror.toolkit.core.ByteCursor;
 import dev.worldmirror.toolkit.core.ParseException;
 import java.io.IOException;
 import java.io.InputStream;
+import java.io.ByteArrayInputStream;
+import java.io.DataInputStream;
 import java.nio.charset.StandardCharsets;
+import io.github.billstark001.worldmirror.legacy.LegacyNbtString;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
-/** Minimal big-endian NBT parser for unnamed network roots embedded in chunk packets. */
+/** Native big-endian disk and unnamed network NBT, including Java modified UTF-8. */
 final class PortableNbtParser {
     private static final int MAX_DEPTH = 512;
 
@@ -24,10 +27,11 @@ final class PortableNbtParser {
     NbtValue parseUnnamedRoot(byte[] raw) {
         ByteCursor cursor = new ByteCursor(raw);
         NbtTagId rootType = NbtTagId.fromId(cursor.readUnsignedByte());
-        if (rootType == NbtTagId.END) {
-            return NbtValue.compound(new LinkedHashMap<>());
-        }
-        return readPayload(cursor, rootType, 0);
+        NbtValue value =
+                rootType == NbtTagId.END ? NbtValue.compound(Map.of()) : readPayload(cursor, rootType, 0);
+        if (cursor.hasRemaining())
+            throw new ParseException("trailing bytes after network NBT");
+        return value;
     }
 
     NbtValue.CompoundValue parseDiskRoot(byte[] raw) {
@@ -72,7 +76,10 @@ final class PortableNbtParser {
                     if (nestedType == NbtTagId.END) {
                         break;
                     }
-                    values.put(readClassicString(cursor), readPayload(cursor, nestedType, depth + 1));
+                    String key = readClassicString(cursor);
+                    if (values.containsKey(key))
+                        throw new ParseException("duplicate NBT key " + key);
+                    values.put(key, readPayload(cursor, nestedType, depth + 1));
                 }
                 yield NbtValue.compound(values);
             }
@@ -116,6 +123,23 @@ final class PortableNbtParser {
 
     private String readClassicString(ByteCursor cursor) {
         int length = cursor.readUnsignedShort();
-        return new String(cursor.readBytes(length), StandardCharsets.UTF_8);
+        var bytes = cursor.readBytes(length);
+        boolean ascii = true;
+        for (byte value : bytes) {
+            if ((value & 0xff) >= 0xf0)
+                return LegacyNbtString.readFourByteUtf8(bytes);
+            ascii &= value >= 0;
+        }
+        if (ascii)
+            return new String(bytes, StandardCharsets.US_ASCII);
+        byte[] prefixed = new byte[length + 2];
+        prefixed[0] = (byte) (length >>> 8);
+        prefixed[1] = (byte) length;
+        System.arraycopy(bytes, 0, prefixed, 2, length);
+        try (var input = new DataInputStream(new ByteArrayInputStream(prefixed))) {
+            return input.readUTF();
+        } catch (IOException malformed) {
+            throw new ParseException("Malformed NBT string", malformed);
+        }
     }
 }

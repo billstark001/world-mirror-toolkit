@@ -1,18 +1,10 @@
 package dev.worldmirror.toolkit.gui;
 
-import java.awt.BorderLayout;
-import javax.swing.JButton;
+import java.awt.Dimension;
 import javax.swing.JFrame;
-import javax.swing.JLabel;
-import javax.swing.JPanel;
+import javax.swing.JTabbedPane;
 import javax.swing.SwingUtilities;
 
-/**
- * Placeholder GUI module.
- *
- * <p>The module intentionally depends on the same core libraries as the CLI so future GUI work can
- * call the stable services directly without booting Minecraft.</p>
- */
 public final class WorldMirrorToolkitGui {
     private WorldMirrorToolkitGui() {}
 
@@ -21,16 +13,14 @@ public final class WorldMirrorToolkitGui {
     }
 
     private static void show() {
-        JFrame frame = new JFrame("world-mirror-toolkit");
-        frame.setDefaultCloseOperation(JFrame.EXIT_ON_CLOSE);
-        frame.setSize(720, 240);
-        JPanel panel = new JPanel(new BorderLayout(16, 16));
-        panel.add(new JLabel("world-mirror-toolkit GUI placeholder. Use the CLI for now."),
-                BorderLayout.CENTER);
-        JButton close = new JButton("Close");
-        close.addActionListener(event -> frame.dispose());
-        panel.add(close, BorderLayout.SOUTH);
-        frame.setContentPane(panel);
+        JFrame frame = new JFrame("World Mirror Toolkit");
+        frame.setDefaultCloseOperation(JFrame.DISPOSE_ON_CLOSE);
+        JTabbedPane tabs = new JTabbedPane();
+        tabs.addTab("Nether replay recovery", new ReplayRepairPanel());
+        tabs.addTab("Distant Horizons", new DhPanel());
+        frame.setContentPane(tabs);
+        frame.setMinimumSize(new Dimension(860, 550));
+        frame.setSize(1024, 690);
         frame.setLocationByPlatform(true);
         frame.setVisible(true);
     }
